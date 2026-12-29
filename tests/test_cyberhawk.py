@@ -430,3 +430,20 @@ def test_streamed_ask_and_exact_lookup(client, monkeypatch):
     assert len(events) == 1 and events[0]["final"]["engine"].startswith("built-in")
     assert client.post(f"/api/scans/{sid}/ask/stream", json={"question": " "}, headers=H).status_code == 400
     assert client.post(f"/api/scans/{sid}/ask/stream", json={"question": "x"}).status_code in (400, 403)
+
+
+def test_summary_is_a_rewrite_of_the_checked_draft(client, monkeypatch):
+    scan = client.post("/api/demo", headers=H).get_json()
+    draft = analyst._summary_offline(scan)
+    seen = {}
+
+    def gen(path, body, timeout=0):
+        seen["prompt"] = body["messages"][-1]["content"]
+        yield "In short: " + draft
+    monkeypatch.setattr(analyst, "_stream_call", gen)
+    final = read_stream(client.post(f"/api/scans/{scan['id']}/summary/stream", headers=H))[-1]["final"]
+    assert "DRAFT: " + draft in seen["prompt"] and final["engine"].startswith("Ollama")
+
+    monkeypatch.setattr(analyst, "_stream_call", lambda p, b, timeout=0: iter(["In short: " + draft + " About 57 more."]))
+    final = read_stream(client.post(f"/api/scans/{scan['id']}/summary/stream", headers=H))[-1]["final"]
+    assert final["engine"].startswith("offline") and "57" in final["engine"]

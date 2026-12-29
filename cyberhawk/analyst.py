@@ -269,8 +269,10 @@ def _ask_plan(question, result):
 def _summary_plan(result):
     sheet = facts(result)[0]
     must = ((rf"\b{sheet['open_incidents']}\b", f"the count {sheet['open_incidents']}"),) if sheet["open_incidents"] else ()
-    return dict(task="Write a short plain-language summary for a manager: state the number of open incidents, the "
-                     "severity mix and the threat types, then the first thing to check (start_here).",
+    draft = _summary_offline(result)  # built by code from checked data, so every number in it is real
+    return dict(task="Rewrite this draft in plain, friendly language for a manager, in at most 90 words. Keep every "
+                     "number, #id and IP address exactly as written and add no other number. Say the first thing to "
+                     f"check is the first incident listed. DRAFT: {draft}",
                 offline=lambda: _summary_offline(result), result=result, must=must, show_facts=True, compact=True)
 
 
