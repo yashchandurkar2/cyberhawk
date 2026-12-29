@@ -63,6 +63,10 @@ As a diagnostic, a model trained on a random mix of the botnet capture file alon
 botnet flows. That is not a like-for-like comparison, and random splits put near-identical flows on both sides,
 so it is not a performance claim. It does suggest the later pattern is learnable once examples have been seen.
 
+### Streaming answers (v6.1)
+
+The AI summary and the question box now show the model's words as it writes them, marked "draft, still being checked". When it finishes, the same checks as before run, and the checked answer (or the rule-based one) replaces the draft. A small model on a CPU still takes a while, but you can see it working.
+
 ### PDF report (v6)
 
 After a scan, press **PDF report** on the dashboard (or open `/api/scans/<id>/report.pdf`). It has the totals, an activity chart, the attack stages seen, an incident table and the top 15 incidents with evidence and suggested actions. Needs `reportlab` (in `requirements.txt`).
@@ -72,7 +76,7 @@ After a scan, press **PDF report** on the dashboard (or open `/api/scans/<id>/re
 - Upload: `.csv` up to 20 MB and 100,000 rows. Comma, semicolon, tab and pipe separators are detected; a BOM is ignored.
 - Columns the app computes itself (`predicted`, `risk`, window features...) are dropped from uploads; huge numbers are capped at 1e12.
 - Large scans stay fast: the 1,000 highest-priority incidents are kept and only the top 300 get an explanation. A 100,000-row scan with 100,000 different sources takes about 6 seconds (it took roughly 15 minutes before).
-- The newest 100 scans are kept. Every bug found while hardening has a regression test (36 tests).
+- The newest 100 scans are kept. Every bug found while hardening has a regression test (46 tests).
 
 ### Limits of this evaluation
 - Test flows come from the same attack sessions as training flows, only later.

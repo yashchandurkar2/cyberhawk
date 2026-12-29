@@ -64,6 +64,18 @@ def _call(path, body=None, timeout=TIMEOUT):
         return json.load(resp)
 
 
+def _stream_call(path, body, timeout=TIMEOUT):
+    """Same local-only call, but yields each piece of text as Ollama produces it."""
+    req = urllib.request.Request(OLLAMA + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as resp:
+        for line in resp:
+            if line.strip():
+                piece = json.loads(line)
+                yield str(piece.get("message", {}).get("content", ""))
+                if piece.get("done"):
+                    return
+
+
 def status():
     """Is a local model installed? Never raises. A busy Ollama can answer slowly, so allow a few seconds."""
     model = model_name()
@@ -184,12 +196,19 @@ def check_claims(text):
         raise ValueError(f"it claimed \"{found.group(0)}\", which the evidence does not say")
 
 
+def _request(task, result, compact, stream):
+    return {"model": model_name(), "stream": stream, "keep_alive": "30m",
+            "options": {"temperature": 0.2, "num_predict": 260 if compact else 400},
+            "messages": [{"role": "system", "content": RULES},
+                         {"role": "user", "content": f"EVIDENCE:\n{_evidence(result, 4, False) if compact else _evidence(result)}\n\nTASK: {task}"}]}
+
+
 def _llm(task, result, must=(), compact=False):
-    reply = _call("/api/chat", {"model": model_name(), "stream": False, "keep_alive": "30m",
-                                "options": {"temperature": 0.2, "num_predict": 260 if compact else 400},
-                                "messages": [{"role": "system", "content": RULES},
-                                             {"role": "user", "content": f"EVIDENCE:\n{_evidence(result, 4, False) if compact else _evidence(result)}\n\nTASK: {task}"}]})
-    text = str(reply.get("message", {}).get("content", "")).strip()
+    reply = _call("/api/chat", _request(task, result, compact, False))
+    return _verified(str(reply.get("message", {}).get("content", "")).strip(), result, must)
+
+
+def _verified(text, result, must=()):
     if not text:
         raise ValueError("empty answer")
     check(text, result)
@@ -234,21 +253,61 @@ def _run(task, offline, result, must=(), show_facts=False, compact=False):
         return {"answer": offline(), "engine": f"offline ({_why(err)})"}
 
 
-def ask(question, result):
-    if re.search(r"(?:#|incident\s*)(\d+)", question.lower()):  # exact lookups never need a model
-        return {"answer": _offline(question, result), "engine": "built-in rules (exact incident lookup)"}
+def _ask_plan(question, result):
+    """None for an exact lookup (no model needed); otherwise the arguments for _run / _run_stream."""
+    if re.search(r"(?:#|incident\s*)(\d+)", question.lower()):
+        return None
     must, line = (), facts(result)
     priority = re.search(r"\b(first|priorit\w*|urgent|worst|start|fix)\b", question.lower())
     start = line[0]["start_here_in_this_order"] if line[0]["open_incidents"] else []
     if priority and start:
         must = ((rf"(?:#|incident\s+){start[0]['id']}\b", f"#{start[0]['id']}"),)
-    return _run(f"Answer this question: {question}", lambda: _offline(question, result), result, must,
-                show_facts=bool(priority))
+    return dict(task=f"Answer this question: {question}", offline=lambda: _offline(question, result),
+                result=result, must=must, show_facts=bool(priority))
+
+
+def _summary_plan(result):
+    sheet = facts(result)[0]
+    must = ((rf"\b{sheet['open_incidents']}\b", f"the count {sheet['open_incidents']}"),) if sheet["open_incidents"] else ()
+    return dict(task="Write a short plain-language summary for a manager: state the number of open incidents, the "
+                     "severity mix and the threat types, then the first thing to check (start_here).",
+                offline=lambda: _summary_offline(result), result=result, must=must, show_facts=True, compact=True)
+
+
+def ask(question, result):
+    plan = _ask_plan(question, result)  # exact lookups never need a model
+    if plan is None:
+        return {"answer": _offline(question, result), "engine": "built-in rules (exact incident lookup)"}
+    return _run(**plan)
 
 
 def summarize(result):
-    sheet = facts(result)[0]
-    must = ((rf"\b{sheet['open_incidents']}\b", f"the count {sheet['open_incidents']}"),) if sheet["open_incidents"] else ()
-    return _run("Write a short plain-language summary for a manager: state the number of open incidents, the "
-                "severity mix and the threat types, then the first thing to check (start_here).",
-                lambda: _summary_offline(result), result, must, show_facts=True, compact=True)
+    return _run(**_summary_plan(result))
+
+
+def _run_stream(task, offline, result, must=(), show_facts=False, compact=False):
+    """Yields {"delta": text} while the model writes, then one {"final": {...}} after the same checks as _run."""
+    try:
+        parts = []
+        for piece in _stream_call("/api/chat", _request(task, result, compact, True)):
+            parts.append(piece)
+            yield {"delta": piece}
+        text = _verified("".join(parts).strip(), result, must)
+        line = facts(result)[1]
+        if show_facts and line:
+            text += f"\n\nChecked facts (computed by code): {line}"
+        yield {"final": {"answer": text, "engine": f"Ollama {model_name()}"}}
+    except Exception as err:
+        yield {"final": {"answer": offline(), "engine": f"offline ({_why(err)})"}}
+
+
+def ask_stream(question, result):
+    plan = _ask_plan(question, result)
+    if plan is None:
+        yield {"final": ask(question, result)}
+    else:
+        yield from _run_stream(**plan)
+
+
+def summarize_stream(result):
+    yield from _run_stream(**_summary_plan(result))

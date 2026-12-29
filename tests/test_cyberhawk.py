@@ -367,3 +367,66 @@ def test_pdf_handles_empty_scan_and_hostile_text(folder):
     busy = analyse(model.Detector.load(folder), data.normalise(data.generate(1500, seed=7, noise=0)))
     busy.update(id=2, name="a & b <i>", created="now")
     assert report.build_pdf(busy).startswith(b"%PDF")
+
+
+# ---- v6.1 streaming answers ----
+def fake_stream(monkeypatch, chunks=None, fail_after=None):
+    def gen(path, body, timeout=0):
+        assert body["stream"] is True
+        for n, c in enumerate(chunks or []):
+            if fail_after is not None and n == fail_after:
+                raise OSError("down")
+            yield c
+    monkeypatch.setattr(analyst, "_stream_call", gen)
+
+
+def read_stream(resp):
+    return [json.loads(l) for l in resp.data.decode().splitlines() if l.strip()]
+
+
+def good_summary(scan):
+    sheet, _ = analyst.facts(scan)
+    first = sheet["start_here_in_this_order"][0]["id"]
+    return f"There are {sheet['open_incidents']} open incidents. Start with #{first}."
+
+
+def test_streamed_summary_sends_pieces_then_a_checked_final(client, monkeypatch):
+    scan = client.post("/api/demo", headers=H).get_json()
+    text = good_summary(scan)
+    fake_stream(monkeypatch, [text[:20], text[20:]])
+    r = client.post(f"/api/scans/{scan['id']}/summary/stream", headers=H)
+    assert r.status_code == 200 and r.mimetype == "application/x-ndjson"
+    events = read_stream(r)
+    assert [e["delta"] for e in events if "delta" in e] == [text[:20], text[20:]]
+    final = events[-1]["final"]
+    assert final["engine"].startswith("Ollama") and text in final["answer"] and "Checked facts" in final["answer"]
+
+
+def test_streamed_bad_text_is_replaced_by_rules(client, monkeypatch):
+    scan = client.post("/api/demo", headers=H).get_json()
+    fake_stream(monkeypatch, ["Look at #999 from 8.8.8.8 first."])
+    final = read_stream(client.post(f"/api/scans/{scan['id']}/summary/stream", headers=H))[-1]["final"]
+    assert final["engine"].startswith("offline") and "flagged" in final["answer"]
+
+
+def test_stream_that_breaks_midway_falls_back(client, monkeypatch):
+    scan = client.post("/api/demo", headers=H).get_json()
+    fake_stream(monkeypatch, ["half an ans", "wer"], fail_after=1)
+    events = read_stream(client.post(f"/api/scans/{scan['id']}/summary/stream", headers=H))
+    assert events[0] == {"delta": "half an ans"}
+    assert events[-1]["final"]["engine"] == "offline (Ollama is not reachable)"
+
+
+def test_streamed_ask_and_exact_lookup(client, monkeypatch):
+    scan = client.post("/api/demo", headers=H).get_json()
+    sid = scan["id"]
+    first = analyst.facts(scan)[0]["start_here_in_this_order"][0]["id"]
+    fake_stream(monkeypatch, [f"Start with #{first}."])
+    r = client.post(f"/api/scans/{sid}/ask/stream", json={"question": "what should I fix first?"}, headers=H)
+    assert read_stream(r)[-1]["final"]["engine"].startswith("Ollama")
+    fake_stream(monkeypatch, ["must not be used"])
+    r = client.post(f"/api/scans/{sid}/ask/stream", json={"question": "incident #1"}, headers=H)
+    events = read_stream(r)
+    assert len(events) == 1 and events[0]["final"]["engine"].startswith("built-in")
+    assert client.post(f"/api/scans/{sid}/ask/stream", json={"question": " "}, headers=H).status_code == 400
+    assert client.post(f"/api/scans/{sid}/ask/stream", json={"question": "x"}).status_code in (400, 403)

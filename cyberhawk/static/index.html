@@ -74,6 +74,13 @@ function svg(tag,attrs,text){const e=document.createElementNS('http://www.w3.org
 const color=s=>`var(--${s})`,num=n=>n.toLocaleString(),pct=v=>(v*100).toFixed(1)+'%';
 async function api(url,opt={}){opt.headers={'X-CyberHawk':'1',...(opt.headers||{})};const r=await fetch(url,opt);const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Request failed ('+r.status+')');return j}
 const fail=e=>$('msg').textContent=e.message;
+async function streamPost(url,body,onText){const r=await fetch(url,{method:'POST',headers:{'X-CyberHawk':'1','Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||'Request failed ('+r.status+')')}
+ const rd=r.body.getReader(),dec=new TextDecoder();let buf='',draft='',final=null;
+ for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let n;
+  while((n=buf.indexOf('\n'))>=0){const line=buf.slice(0,n);buf=buf.slice(n+1);if(!line.trim())continue;const e=JSON.parse(line);
+   if(e.delta){draft+=e.delta;onText(draft)}if(e.final)final=e.final}}
+ if(!final)throw new Error('The answer stopped early. Try again.');return final}
 const post=(url,body)=>api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 function view(name){document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+name));[...$('nav').children].forEach(b=>b.classList.toggle('on',b.textContent===name));$('title').textContent=name}
 ['Overview','Incidents','Assets','India','Model'].forEach((n,i)=>{const b=el('button',n,i?'':'on');b.onclick=()=>view(n);$('nav').append(b)});
@@ -141,7 +148,7 @@ function incidentTable(){if(!scan)return;const q=$('search').value.toLowerCase()
 function evidence(i){if(!i.explained){$('evidence').replaceChildren(el('p',`#${i.id} ${i.name} · ${i.mitre}`),el('p','Explanations are worked out for the highest-priority incidents only, to keep large scans fast.'));return}
  const m=Math.max(...i.evidence.map(e=>e.impact),0);$('evidence').replaceChildren(el('p',`#${i.id} ${i.name} · ${i.mitre}`),...i.evidence.map(e=>bar(e.feature,e.impact,m,String(+e.value.toFixed(2)))),el('p','Bar = influence on the verdict. Number = observed value.'))}
 function pick(i){picked=i.id;view('Incidents');incidentTable();evidence(i);ask('incident #'+i.id).catch(fail)}
-async function ask(question){if(!scan)return fail(new Error('Run a scan first.'));$('answer').textContent='Thinking… (a local model can take a minute)';const r=await post(`/api/scans/${scan.id}/ask`,{question});$('answer').textContent=r.answer;$('engine').textContent='Engine: '+r.engine}
+async function ask(question){if(!scan)return fail(new Error('Run a scan first.'));$('answer').textContent='Thinking… (a local model can take a minute)';$('engine').textContent='';const r=await streamPost(`/api/scans/${scan.id}/ask/stream`,{question},t=>{$('answer').textContent=t;$('engine').textContent='Draft, still being checked…'});$('answer').textContent=r.answer;$('engine').textContent='Engine: '+r.engine}
 function show(s){scan=s;picked=null;$('msg').textContent=`Scan #${s.id}: ${s.name}`+(s.summary.incidents_kept?` · showing the ${num(s.summary.incidents_kept)} highest-priority of ${num(s.summary.incidents)} incidents`:'');summary();timeline(s.timeline);netmap(s.incidents);incidentTable();
  $('topAssets').replaceChildren(table(['Machine','Worst','Risk'],s.assets.slice(0,6).map(a=>row([a.ip,sevText(a.severity),a.risk]))));$('assets').replaceChildren(assetTable(s.assets));
  $('chain').replaceChildren(...s.tactics.map(t=>{const d=el('div',null,t.incidents?'hit':'');d.append(el('b',t.incidents),el('span',t.name));return d}));
@@ -149,7 +156,7 @@ function show(s){scan=s;picked=null;$('msg').textContent=`Scan #${s.id}: ${s.nam
 async function run(url,opt){$('msg').textContent='Analysing…';try{show(await api(url,opt))}catch(e){fail(e)}}
 $('demo').onclick=()=>run('/api/demo',{method:'POST'});
 $('file').onchange=e=>{const f=new FormData();f.append('file',e.target.files[0]);run('/api/upload',{method:'POST',body:f});e.target.value=''};
-$('sum').onclick=async()=>{if(!scan)return fail(new Error('Run a scan first.'));const t0=Date.now(),tick=setInterval(()=>$('aisum').textContent=`Thinking… ${Math.round((Date.now()-t0)/1000)} s (a small model on a CPU can take a minute)`,1000);$('aisum').textContent='Thinking…';try{const r=await post(`/api/scans/${scan.id}/summary`,{});$('aisum').textContent=r.answer+'\n\n('+r.engine+')'}catch(e){$('aisum').textContent='';fail(e)}finally{clearInterval(tick)}};
+$('sum').onclick=async()=>{if(!scan)return fail(new Error('Run a scan first.'));const t0=Date.now(),tick=setInterval(()=>$('aisum').textContent=`Thinking… ${Math.round((Date.now()-t0)/1000)} s (a small model on a CPU can take a minute)`,1000);$('aisum').textContent='Thinking…';try{const r=await streamPost(`/api/scans/${scan.id}/summary/stream`,{},t=>{clearInterval(tick);$('aisum').textContent=t+'\n\n(draft, still being checked…)'});clearInterval(tick);$('aisum').textContent=r.answer+'\n\n('+r.engine+')'}catch(e){$('aisum').textContent='';fail(e)}finally{clearInterval(tick)}};
 api('/api/analyst').then(a=>$('engineStatus').textContent=a.message).catch(()=>{});
 $('search').oninput=$('sevFilter').onchange=incidentTable;
 $('ask').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim();if(q)ask(q).catch(fail)};

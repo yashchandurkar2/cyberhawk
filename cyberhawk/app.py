@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 
 import pandas as pd
-from flask import Flask, Response, abort, jsonify, request
+from flask import Flask, Response, abort, jsonify, request, stream_with_context
 from werkzeug.exceptions import HTTPException
 
 from . import analyst, data, model, report
@@ -134,6 +134,22 @@ def create_app(model_dir=model.MODEL_DIR, db_path=None, warm=False):
         pdf = report.build_pdf(scan_or_404(scan_id))
         return Response(pdf, mimetype="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="cyberhawk_report_{scan_id}.pdf"'})
+
+    def stream(events):
+        lines = (json.dumps(e) + "\n" for e in events)
+        return Response(stream_with_context(lines), mimetype="application/x-ndjson",
+                        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/scans/<int:scan_id>/summary/stream")
+    def summary_stream(scan_id):
+        return stream(analyst.summarize_stream(scan_or_404(scan_id)))
+
+    @app.post("/api/scans/<int:scan_id>/ask/stream")
+    def ask_stream(scan_id):
+        question = str((request.get_json(silent=True) or {}).get("question", "")).strip()[:500]
+        if not question:
+            raise ValueError("Type a question")
+        return stream(analyst.ask_stream(question, scan_or_404(scan_id)))
 
     @app.post("/api/scans/<int:scan_id>/summary")
     def summary(scan_id):
