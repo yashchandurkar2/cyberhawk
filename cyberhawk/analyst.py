@@ -113,14 +113,15 @@ def facts(result):
     return sheet, line
 
 
-def _evidence(result, limit=8):
+def _evidence(result, limit=8, detail=True):
     """Small packet. Names come from a fixed list and IPs are validated when loaded, so uploaded files
     cannot put free text in front of the model. Totals and single-flow values are labelled apart."""
     rows = [{"id": i["id"], "name": i["name"], "severity": i["severity"], "status": i.get("status", "New"),
              "source": i["source"], "targets": i["targets"], "flows": i["flows"], "risk": i["risk"],
              "total_mb_sent_in_incident": round(i["bytes_sent"] / 1e6, 2), "mitre": i["mitre"],
-             "example_flow_only": [{"field": e["feature"], "value": e["value"], "normal": e["normal"]}
-                                   for e in i["evidence"]]} for i in result["incidents"][:limit]]
+             **({"example_flow_only": [{"field": e["feature"], "value": e["value"], "normal": e["normal"]}
+                                      for e in i["evidence"]]} if detail else {})}
+            for i in result["incidents"][:limit]]
     return json.dumps({"facts": facts(result)[0], "summary": result["summary"], "incidents": rows})
 
 
@@ -183,11 +184,11 @@ def check_claims(text):
         raise ValueError(f"it claimed \"{found.group(0)}\", which the evidence does not say")
 
 
-def _llm(task, result, must=()):
+def _llm(task, result, must=(), compact=False):
     reply = _call("/api/chat", {"model": model_name(), "stream": False, "keep_alive": "30m",
-                                "options": {"temperature": 0.2, "num_predict": 400},
+                                "options": {"temperature": 0.2, "num_predict": 260 if compact else 400},
                                 "messages": [{"role": "system", "content": RULES},
-                                             {"role": "user", "content": f"EVIDENCE:\n{_evidence(result)}\n\nTASK: {task}"}]})
+                                             {"role": "user", "content": f"EVIDENCE:\n{_evidence(result, 4, False) if compact else _evidence(result)}\n\nTASK: {task}"}]})
     text = str(reply.get("message", {}).get("content", "")).strip()
     if not text:
         raise ValueError("empty answer")
@@ -222,9 +223,9 @@ def _summary_offline(result):
             f"Highest priority: {top}. These are model predictions; verify them in your logs.")
 
 
-def _run(task, offline, result, must=(), show_facts=False):
+def _run(task, offline, result, must=(), show_facts=False, compact=False):
     try:  # no status pre-check: a busy Ollama must not look like a missing one
-        text = _llm(task, result, must)
+        text = _llm(task, result, must, compact)
         line = facts(result)[1]
         if show_facts and line:
             text += f"\n\nChecked facts (computed by code): {line}"
@@ -250,4 +251,4 @@ def summarize(result):
     must = ((rf"\b{sheet['open_incidents']}\b", f"the count {sheet['open_incidents']}"),) if sheet["open_incidents"] else ()
     return _run("Write a short plain-language summary for a manager: state the number of open incidents, the "
                 "severity mix and the threat types, then the first thing to check (start_here).",
-                lambda: _summary_offline(result), result, must, show_facts=True)
+                lambda: _summary_offline(result), result, must, show_facts=True, compact=True)

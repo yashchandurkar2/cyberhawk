@@ -149,7 +149,7 @@ function show(s){scan=s;picked=null;$('msg').textContent=`Scan #${s.id}: ${s.nam
 async function run(url,opt){$('msg').textContent='Analysing…';try{show(await api(url,opt))}catch(e){fail(e)}}
 $('demo').onclick=()=>run('/api/demo',{method:'POST'});
 $('file').onchange=e=>{const f=new FormData();f.append('file',e.target.files[0]);run('/api/upload',{method:'POST',body:f});e.target.value=''};
-$('sum').onclick=async()=>{if(!scan)return fail(new Error('Run a scan first.'));$('aisum').textContent='Thinking…';try{const r=await post(`/api/scans/${scan.id}/summary`,{});$('aisum').textContent=r.answer+'\n\n('+r.engine+')'}catch(e){$('aisum').textContent='';fail(e)}};
+$('sum').onclick=async()=>{if(!scan)return fail(new Error('Run a scan first.'));const t0=Date.now(),tick=setInterval(()=>$('aisum').textContent=`Thinking… ${Math.round((Date.now()-t0)/1000)} s (a small model on a CPU can take a minute)`,1000);$('aisum').textContent='Thinking…';try{const r=await post(`/api/scans/${scan.id}/summary`,{});$('aisum').textContent=r.answer+'\n\n('+r.engine+')'}catch(e){$('aisum').textContent='';fail(e)}finally{clearInterval(tick)}};
 api('/api/analyst').then(a=>$('engineStatus').textContent=a.message).catch(()=>{});
 $('search').oninput=$('sevFilter').onchange=incidentTable;
 $('ask').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim();if(q)ask(q).catch(fail)};
