@@ -63,6 +63,16 @@ As a diagnostic, a model trained on a random mix of the botnet capture file alon
 botnet flows. That is not a like-for-like comparison, and random splits put near-identical flows on both sides,
 so it is not a performance claim. It does suggest the later pattern is learnable once examples have been seen.
 
+### Drift monitor and retraining (v7)
+
+The botnet result above is concept drift: the later botnet flows behaved differently from the earlier ones. In `experiment_botnet.py` no feature choice fixed it (botnet recall stayed between 0% and 6%), but when the model was retrained with a little more recent data, botnet recall reached 98-100%. That test is optimistic (the new flows sit right next to the test flows), so read it as "learnable", not as a forecast.
+
+So CYBERHAWK now warns and lets you retrain:
+
+- **Drift check.** Each scan is compared with the traffic the model was trained on (population stability index on each feature). The dashboard and the PDF report show a warning when it is moderate or high. This tells you traffic changed, not that the model is wrong, and a file with a very different attack mix can also trigger it.
+- **Retrain.** `python -m cyberhawk retrain newflows.csv` adds new *labelled* flows (CIC-IDS2017 or native columns) to the saved training data, keeps the later 30% of the new file out, and prints before/after scores on those flows. The new model is saved only if it is not clearly worse (`--force` overrides, `--dry-run` only reports). The old model is kept with a `.bak` ending. Use `--real` for the real-data model.
+- Models trained before v7 have no saved training data or drift profile. Run `python -m cyberhawk train` (demo model) or `python -m cyberhawk train-real data` once to get them.
+
 ### Streaming answers (v6.1)
 
 The AI summary and the question box now show the model's words as it writes them, marked "draft, still being checked". When it finishes, the same checks as before run, and the checked answer (or the rule-based one) replaces the draft. A small model on a CPU still takes a while, but you can see it working.
@@ -76,7 +86,7 @@ After a scan, press **PDF report** on the dashboard (or open `/api/scans/<id>/re
 - Upload: `.csv` up to 20 MB and 100,000 rows. Comma, semicolon, tab and pipe separators are detected; a BOM is ignored.
 - Columns the app computes itself (`predicted`, `risk`, window features...) are dropped from uploads; huge numbers are capped at 1e12.
 - Large scans stay fast: the 1,000 highest-priority incidents are kept and only the top 300 get an explanation. A 100,000-row scan with 100,000 different sources takes about 6 seconds (it took roughly 15 minutes before).
-- The newest 100 scans are kept. Every bug found while hardening has a regression test (47 tests).
+- The newest 100 scans are kept. Every bug found while hardening has a regression test (53 tests).
 
 ### Limits of this evaluation
 - Test flows come from the same attack sessions as training flows, only later.

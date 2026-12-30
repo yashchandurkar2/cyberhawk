@@ -447,3 +447,91 @@ def test_summary_is_a_rewrite_of_the_checked_draft(client, monkeypatch):
     monkeypatch.setattr(analyst, "_stream_call", lambda p, b, timeout=0: iter(["In short: " + draft + " About 57 more."]))
     final = read_stream(client.post(f"/api/scans/{scan['id']}/summary/stream", headers=H))[-1]["final"]
     assert final["engine"].startswith("offline") and "57" in final["engine"]
+
+
+# ---- v7 drift monitor and retraining ----
+def test_drift_low_for_same_kind_high_for_shifted_and_unknown_when_tiny(folder):
+    det = model.Detector.load(folder)
+    same = det.drift(data.normalise(data.generate(3000, seed=99, noise=0)))
+    assert same["level"] == "low" and same["top"]
+    shifted = data.normalise(data.generate(3000, seed=7, noise=0))
+    shifted["duration_s"] *= 40
+    shifted["fwd_bytes"] = 0
+    hi = det.drift(shifted)
+    assert hi["level"] == "high" and "Retrain" in hi["message"] and hi["top"][0]["psi"] > 1
+    assert det.drift(data.normalise(data.generate(100, seed=3, noise=0)))["level"] == "unknown"
+
+
+def test_drift_ignores_timing_columns_when_file_has_no_timing(folder):
+    det = model.Detector.load(folder)
+    df = data.normalise(data.generate(3000, seed=99, noise=0))
+    df["src_ip"], df["timestamp"] = "unknown", ""
+    assert det.drift(df)["level"] == "low"
+
+
+def test_old_model_without_profile_gives_no_drift(folder):
+    det = model.Detector.load(folder)
+    del det.profile
+    assert det.drift(data.normalise(data.generate(500, seed=3, noise=0))) is None
+
+
+def test_scan_result_and_pdf_carry_the_drift_check(client):
+    scan = client.post("/api/demo", headers=H).get_json()
+    assert scan["drift"]["level"] in ("low", "moderate", "high", "unknown")
+    from cyberhawk import report
+    scan = {**scan, "drift": {"level": "high", "message": "differs <b>", "top": [{"feature": "Bytes sent", "psi": 3}]}}
+    assert report.build_pdf({**scan, "id": 1, "name": "x", "created": "now"}).startswith(b"%PDF")
+
+
+def _drifted_labelled_csv(path, seed):
+    df = data.generate(4000, seed=seed, noise=0)
+    bot = df.label == "botnet_beacon"
+    df.loc[bot, "duration_s"] = df.loc[bot, "duration_s"] * 30 + 20  # the botnet changed its habits
+    df.loc[bot, "fwd_bytes"] = 0
+    df.loc[bot, "fwd_packets"] = 1
+    df.to_csv(path, index=False)
+
+
+def test_retrain_learns_the_new_pattern_keeps_backups_and_logs(tmp_path):
+    from cyberhawk import retrain
+    d = tmp_path / "m"
+    model.train_synthetic(d, rows=6000)
+    csv = tmp_path / "new.csv"
+    _drifted_labelled_csv(csv, 21)
+    dry = retrain.retrain(csv, d, dry_run=True)
+    assert not dry["saved"] and not list(d.glob("*.bak-*"))
+    r = retrain.retrain(csv, d)
+    assert r["saved"] and r["after"]["recall"]["botnet_beacon"] > r["before"]["recall"]["botnet_beacon"] + 0.3
+    assert list(d.glob("detector_v2.joblib.bak-*")) and list(d.glob("training_data.csv.gz.bak-*"))
+    log = json.loads((d / "metrics.json").read_text())["retrains"]
+    assert log[-1]["rows_added"] == r["rows_added"]
+    assert len(retrain.load_training(d)) > 0 and not list(d.glob("*.tmp"))
+
+
+def test_retrain_refuses_worse_model_and_bad_input(tmp_path, monkeypatch):
+    from cyberhawk import retrain
+    d = tmp_path / "m"
+    model.train_synthetic(d, rows=6000)
+    csv = tmp_path / "new.csv"
+    _drifted_labelled_csv(csv, 22)
+    real = retrain._score
+    calls = []
+
+    def rigged(det, df):  # make the "after" score look worse than "before"
+        out = real(det, df)
+        calls.append(1)
+        if len(calls) == 2:
+            out["macro_f1"] -= 0.2
+        return out
+    monkeypatch.setattr(retrain, "_score", rigged)
+    r = retrain.retrain(csv, d)
+    assert r["worse"] and not r["saved"] and not list(d.glob("*.bak-*"))
+    calls.clear()
+    assert retrain.retrain(csv, d, force=True)["saved"]
+    tiny = tmp_path / "tiny.csv"
+    data.generate(50, seed=1).to_csv(tiny, index=False)
+    with pytest.raises(ValueError):
+        retrain.retrain(tiny, d)
+    (d / "training_data.csv.gz").unlink()
+    with pytest.raises(ValueError, match="no saved training data"):
+        retrain.retrain(csv, d)

@@ -16,6 +16,11 @@ def main():
     t.add_argument("--csv", help="labelled CSV (native or CIC-IDS2017 columns)")
     r = sub.add_parser("train-real", help="train on a folder of CIC-IDS2017 CSV files")
     r.add_argument("folder", nargs="?", default="data")
+    rt = sub.add_parser("retrain", help="add new labelled flows to the training data and retrain")
+    rt.add_argument("file")
+    rt.add_argument("--real", action="store_true", help="retrain the real-data model instead of the demo model")
+    rt.add_argument("--dry-run", action="store_true", help="show the before/after scores without saving")
+    rt.add_argument("--force", action="store_true", help="save even if the new model scores worse")
     c = sub.add_parser("scan")
     c.add_argument("file")
     a = p.parse_args()
@@ -41,9 +46,28 @@ def main():
         for name, row in m["per_class"].items():
             print(f"  {name:18s} recall {row['recall']}  precision {row['precision']}  test rows {int(row['support'])}")
         print(f"Saved to {REAL_DIR}. Start the app and open the Model page.")
+    elif a.cmd == "retrain":
+        from .realdata import REAL_DIR
+        from .retrain import retrain
+        try:
+            r = retrain(a.file, REAL_DIR if a.real else model.MODEL_DIR, a.dry_run, a.force)
+        except (ValueError, OSError) as err:
+            raise SystemExit(f"Cannot retrain: {err}")
+        print(f"\nAdded {r['rows_added']:,} flows; judged on {r['held_out']:,} later flows set aside.")
+        print(f"{'':20s}{'before':>10s}{'after':>10s}")
+        print(f"{'macro F1':20s}{r['before']['macro_f1']:>10}{r['after']['macro_f1']:>10}")
+        print(f"{'false alarms':20s}{r['before']['false_alarms']:>10}{r['after']['false_alarms']:>10}")
+        for name, rec in r["before"]["recall"].items():
+            print(f"{name + ' recall':20s}{rec:>10}{r['after']['recall'].get(name, 'n/a'):>10}")
+        print(r["note"])
+        print("Saved (the old model is kept with a .bak ending)." if r["saved"] else
+              "NOT saved: the new model scored worse. Use --force to save anyway." if r["worse"] and not a.dry_run else
+              "Dry run: nothing saved.")
     elif a.cmd == "scan":
         result = analyse(model.Detector.load(), data.normalise(pd.read_csv(a.file)))
         print(result["summary"])
+        if result["drift"]:
+            print("Drift check:", result["drift"]["level"], "-", result["drift"]["message"])
         for inc in result["incidents"][:5]:
             print("\n" + analyst.report(inc))
     else:

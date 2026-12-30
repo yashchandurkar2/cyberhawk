@@ -48,4 +48,4 @@ def analyse(detector, df):
     if len(incidents) > MAX_INCIDENTS:
         summary["incidents_kept"] = MAX_INCIDENTS
         incidents = incidents[:MAX_INCIDENTS]
-    return {"summary": summary, "incidents": incidents, **extra}
+    return {"summary": summary, "incidents": incidents, "drift": detector.drift(df), **extra}

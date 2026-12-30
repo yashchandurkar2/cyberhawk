@@ -87,6 +87,12 @@ def build_pdf(scan):
     story.append(_table([["Flows analysed", "Suspicious flows", "Incidents", "Critical", "High"],
                          [f"{s['flows']:,}", f"{s['alerts']:,}", f"{s['incidents']:,}", counts["Critical"], counts["High"]]],
                         [34 * mm] * 5))
+    dr = scan.get("drift")
+    if dr and dr["level"] in ("moderate", "high"):
+        story.append(Spacer(1, 4))
+        story.append(p(f"Drift check ({dr['level']}): {dr['message']} Biggest shifts: "
+                       + ", ".join(t["feature"] for t in dr["top"]) + ".",
+                       ParagraphStyle("d", parent=SMALL, textColor=colors.HexColor(SEV["High"] if dr["level"] == "high" else "#8a6d00"))))
     if s.get("incidents_kept"):
         story.append(p(f"Only the {s['incidents_kept']:,} highest-priority of {s['incidents']:,} incidents are kept in this "
                        "scan, so the severity counts above cover those.", SMALL))

@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.ensemble import IsolationForest, RandomForestClassifier
 from sklearn.metrics import classification_report, confusion_matrix
 
-from . import data
+from . import data, drift
 from .data import CLASSES, RAW
 from .windows import WINDOW, add_windows
 
@@ -39,6 +39,8 @@ LABELS = {
     "ack_count": "ACK flags", "rst_count": "RST flags", "dst_port": "Destination port",
     "src_flows_5m": "Connections from source (5 min)", "service_flows_5m": "Repeats to same service (5 min)",
     "src_ports_5m": "Ports tried (5 min)", "timing_variation": "Timing variation (0 = clockwork)",
+    "bytes_per_s": "Bytes per second", "packets_per_s": "Packets per second", "sent_share": "Share of bytes sent",
+    "avg_packet": "Average packet size", "syn_share": "SYN share of packets",
 }
 
 
@@ -83,7 +85,13 @@ class Detector:
         # threshold: only 1% of normal traffic should look anomalous
         self.threshold = float(np.quantile(-self.iso.score_samples(np.log1p(benign)), 0.99))
         self.baseline = benign[self.inputs].median().to_dict()
+        self.profile = drift.build(x)  # what the training traffic looked like, for the drift check
         return self
+
+    def drift(self, df):
+        """How different is this traffic from the training data? None for models trained before v7."""
+        profile = getattr(self, "profile", None)
+        return drift.compare(profile, self._x(df), LABELS) if profile else None
 
     def predict(self, df):
         x = self._x(df)
@@ -202,7 +210,10 @@ def train(df, folder=MODEL_DIR, source="synthetic", test_df=None):
     metrics = evaluate(train_part, test_df, windows=True)
     metrics["baseline"] = evaluate(train_part, test_df, windows=False)
     metrics["data_source"] = source
-    Detector().fit(df).save(folder)
+    final = Detector().fit(df)
+    final.save(folder)
+    from .retrain import save_training  # kept so a later retrain can add to it
+    save_training(final.prepare(df), folder)
     write_json(Path(folder) / "metrics.json", metrics)
     return metrics
 
