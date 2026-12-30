@@ -1,5 +1,6 @@
 """CLI: python -m cyberhawk [serve|train|scan FILE]"""
 import argparse
+import os
 
 import pandas as pd
 
@@ -12,6 +13,8 @@ def main():
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--host", default=os.getenv("CYBERHAWK_HOST", "127.0.0.1"),
+                   help="address to listen on; leave as 127.0.0.1 unless you run inside a container")
     t = sub.add_parser("train")
     t.add_argument("--csv", help="labelled CSV (native or CIC-IDS2017 columns)")
     r = sub.add_parser("train-real", help="train on a folder of CIC-IDS2017 CSV files")
@@ -73,9 +76,10 @@ def main():
     else:
         from .app import create_app
         port = getattr(a, "port", 8000)
+        host = getattr(a, "host", os.getenv("CYBERHAWK_HOST", "127.0.0.1"))
         app = create_app(warm=True)
         print(f"CYBERHAWK running at http://127.0.0.1:{port}")
-        app.run(host="127.0.0.1", port=port)
+        app.run(host=host, port=port)
 
 
 if __name__ == "__main__":

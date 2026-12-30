@@ -535,3 +535,37 @@ def test_retrain_refuses_worse_model_and_bad_input(tmp_path, monkeypatch):
     (d / "training_data.csv.gz").unlink()
     with pytest.raises(ValueError, match="no saved training data"):
         retrain.retrain(csv, d)
+
+
+# ---- v7.1 blocklist ----
+def test_blocklist_formats_filters_and_errors(client):
+    scan = client.post("/api/demo", headers=H).get_json()
+    sid = scan["id"]
+    r = client.get(f"/api/scans/{sid}/blocklist.txt")
+    assert r.status_code == 200 and r.mimetype == "text/plain" and "attachment" in r.headers["Content-Disposition"]
+    body = r.data.decode()
+    ips = [l for l in body.splitlines() if l and not l.startswith("#")]
+    high = {i["source"] for i in scan["incidents"] if i["severity"] in ("Critical", "High")}
+    assert set(ips) == high and len(ips) == len(set(ips)) and "Review every line" in body
+    low = client.get(f"/api/scans/{sid}/blocklist.txt?min=Low").data.decode()
+    assert len([l for l in low.splitlines() if l and not l.startswith("#")]) >= len(ips)
+    net = client.get(f"/api/scans/{sid}/blocklist.txt?format=netsh").data.decode()
+    assert f'remoteip={sorted(high)[0]}' in net and "action=block" in net
+    assert "iptables -A INPUT -s" in client.get(f"/api/scans/{sid}/blocklist.txt?format=iptables").data.decode()
+    assert client.get(f"/api/scans/{sid}/blocklist.txt?min=Severe").status_code == 400
+    assert client.get(f"/api/scans/{sid}/blocklist.txt?format=bat").status_code == 400
+    assert client.get("/api/scans/9999/blocklist.txt").status_code == 404
+
+
+def test_blocklist_skips_special_and_false_alarm_sources():
+    from cyberhawk import blocklist
+    inc = lambda i, src, sev, st="New": {"id": i, "source": src, "severity": sev, "name": "Port scan", "status": st}
+    scan = {"id": 1, "incidents": [inc(1, "127.0.0.1", "Critical"), inc(2, "0.0.0.0", "Critical"),
+                                   inc(3, "224.0.0.1", "Critical"), inc(4, "8.8.4.4", "Critical", "False alarm"),
+                                   inc(5, "198.51.100.7", "High"), inc(6, "198.51.100.7", "Critical"),
+                                   inc(7, "10.0.0.9", "Medium"), inc(8, "bad; rm -rf /", "Critical")]}
+    out = blocklist.build(scan, "High")
+    ips = [l for l in out.splitlines() if l and not l.startswith("#")]
+    assert ips == ["198.51.100.7"] and "#5, #6" in out
+    assert "10.0.0.9" not in out and "(internal)" in blocklist.build(scan, "Medium")
+    assert "No addresses matched" in blocklist.build({"id": 2, "incidents": []})

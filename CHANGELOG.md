@@ -1,0 +1,30 @@
+# Changelog
+
+## v7.1
+- Blocklist export (txt, Windows netsh, iptables) from the dashboard or `/api/scans/<id>/blocklist.txt`
+- Dockerfile for a one-command run
+- `serve --host` / `CYBERHAWK_HOST` (default 127.0.0.1)
+
+## v7.0
+- Drift monitor: each scan is compared with the training data; warning on the dashboard and in the PDF
+- `retrain` command with held-out before/after scores, backups and a refuse-if-worse guard
+- `experiment_botnet.py`: six training variants compared on real CIC-IDS2017 data
+
+## v6.1
+- AI summary and questions stream word by word; same answer checks afterwards
+- Summary rewrites a checked draft, so the small model has less room to invent numbers
+
+## v6.0
+- PDF incident report
+
+## v5.1
+- Hardening: bad uploads, huge values, delimiters, JSON errors, fast large scans, safe model files
+
+## v5.0
+- Local AI analyst (Ollama) with answer checks and a rule-based fallback
+
+## v4.0
+- Real CIC-IDS2017 data and Indian data
+
+## v1.0 to v3.0
+- Detector, dashboard, timeline, network map

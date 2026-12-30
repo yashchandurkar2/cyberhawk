@@ -8,7 +8,7 @@ import pandas as pd
 from flask import Flask, Response, abort, jsonify, request, stream_with_context
 from werkzeug.exceptions import HTTPException
 
-from . import analyst, data, model, report
+from . import analyst, blocklist, data, model, report
 from .pipeline import analyse
 from .store import Store
 
@@ -134,6 +134,12 @@ def create_app(model_dir=model.MODEL_DIR, db_path=None, warm=False):
         pdf = report.build_pdf(scan_or_404(scan_id))
         return Response(pdf, mimetype="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="cyberhawk_report_{scan_id}.pdf"'})
+
+    @app.get("/api/scans/<int:scan_id>/blocklist.txt")
+    def blocklist_txt(scan_id):
+        text = blocklist.build(scan_or_404(scan_id), request.args.get("min", "High"), request.args.get("format", "txt"))
+        return Response(text, mimetype="text/plain",
+                        headers={"Content-Disposition": f'attachment; filename="cyberhawk_blocklist_{scan_id}.txt"'})
 
     def stream(events):
         lines = (json.dumps(e) + "\n" for e in events)

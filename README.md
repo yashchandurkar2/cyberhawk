@@ -67,11 +67,26 @@ so it is not a performance claim. It does suggest the later pattern is learnable
 
 The botnet result above is concept drift: the later botnet flows behaved differently from the earlier ones. In `experiment_botnet.py` no feature choice fixed it (botnet recall stayed between 0% and 6%), but when the model was retrained with a little more recent data, botnet recall reached 98-100%. That test is optimistic (the new flows sit right next to the test flows), so read it as "learnable", not as a forecast.
 
+**Real-data retraining check.** The later 25% of the botnet capture was cut out and used as "new" labelled data (`retrain ... --real --dry-run`, nothing saved). On the later flows set aside for judging (about 120 botnet flows), botnet recall went from 0.0% to 100% and false alarms on normal traffic from 1.35% to 0.96%. The set-aside flows sit right after the retraining flows, so this is optimistic for repetitive traffic: it shows the new behaviour is learnable, not what a live network would see.
+
 So CYBERHAWK now warns and lets you retrain:
 
 - **Drift check.** Each scan is compared with the traffic the model was trained on (population stability index on each feature). The dashboard and the PDF report show a warning when it is moderate or high. This tells you traffic changed, not that the model is wrong, and a file with a very different attack mix can also trigger it.
 - **Retrain.** `python -m cyberhawk retrain newflows.csv` adds new *labelled* flows (CIC-IDS2017 or native columns) to the saved training data, keeps the later 30% of the new file out, and prints before/after scores on those flows. The new model is saved only if it is not clearly worse (`--force` overrides, `--dry-run` only reports). The old model is kept with a `.bak` ending. Use `--real` for the real-data model.
 - Models trained before v7 have no saved training data or drift profile. Run `python -m cyberhawk train` (demo model) or `python -m cyberhawk train-real data` once to get them.
+
+### Blocklist export (v7.1)
+
+Press **Blocklist** after a scan, or open `/api/scans/<id>/blocklist.txt?min=High&format=txt` (`min`: Critical, High, Medium, Low; `format`: `txt`, `netsh` for Windows firewall commands, `iptables`). It lists the source addresses of incidents at or above that severity, with the threat and incident numbers as comments. Loopback and special addresses are never listed, and incidents you marked "False alarm" are left out. These are model predictions: review every line, and remember that blocking an internal machine isolates it rather than stopping an outside attacker. The commands are text for you to read and run yourself, never run by the app.
+
+### Docker (v7.1)
+
+```
+docker build -t cyberhawk .
+docker run -p 127.0.0.1:8000:8000 cyberhawk
+```
+
+Open http://127.0.0.1:8000. Publish the port on 127.0.0.1 as shown, because the dashboard has no login. The demo model is trained while the image is built. (The Dockerfile was written without a Docker install to test it on; if the build fails, please open an issue.)
 
 ### Streaming answers (v6.1)
 
@@ -86,7 +101,7 @@ After a scan, press **PDF report** on the dashboard (or open `/api/scans/<id>/re
 - Upload: `.csv` up to 20 MB and 100,000 rows. Comma, semicolon, tab and pipe separators are detected; a BOM is ignored.
 - Columns the app computes itself (`predicted`, `risk`, window features...) are dropped from uploads; huge numbers are capped at 1e12.
 - Large scans stay fast: the 1,000 highest-priority incidents are kept and only the top 300 get an explanation. A 100,000-row scan with 100,000 different sources takes about 6 seconds (it took roughly 15 minutes before).
-- The newest 100 scans are kept. Every bug found while hardening has a regression test (53 tests).
+- The newest 100 scans are kept. Every bug found while hardening has a regression test (55 tests).
 
 ### Limits of this evaluation
 - Test flows come from the same attack sessions as training flows, only later.
