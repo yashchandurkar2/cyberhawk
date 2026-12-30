@@ -64,6 +64,7 @@ form,.filters{display:flex;gap:8px;margin:10px 0}form input,.filters input{flex:
 Sources: 2020–2024, <a href="https://eparlib.sansad.in/bitstream/123456789/2996228/1/AU4482_lw15QF.pdf" target="_blank" rel="noopener noreferrer">Lok Sabha answer</a>;
 2025 ("over 29.44 lakh" handled), <a href="https://static.pib.gov.in/WriteReadData/specificdocs/documents/2026/jan/doc2026123764501.pdf" target="_blank" rel="noopener noreferrer">PIB, January 2026</a>.</p></section></main>
 <main class="view" id="v-Model"><section class="card"><h3>Real benchmark data</h3><div id="real" class="note">Not trained yet. Put the CIC-IDS2017 CSV files in the data folder and run train_real.bat, then restart.</div></section>
+<section class="card"><h3>Alerts</h3><div id="alerts" class="note">Loading…</div><button class="btn ghost" id="alerttest">Send test alert</button></section>
 <section class="card"><h3>Demo model scorecard</h3><div id="metrics" class="note"></div></section></main>
 </div>
 <script>
@@ -172,6 +173,9 @@ $('export').onclick=()=>{if(!scan)return fail(new Error('Run a scan first.'));
 [['2020',1158208],['2021',1402809],['2022',1391457],['2023',1592917],['2024',2041360],['2025',2944000]].forEach(([year,v])=>$('india').append(bar(year,v,2944000,(v/1e5).toFixed(2))));
 function realScore(m){const wrap=el('div',null,'scroll');wrap.append(table(['Class','Recall','Precision','Test rows'],Object.entries(m.per_class).map(([k,r])=>row([k.replaceAll('_',' '),pct(r.recall),pct(r.precision),num(r.support)]))));
  $('real').replaceChildren(el('p',`${m.data_source}: trained on ${num(m.train_rows)} flows, tested on ${num(m.test_rows)} later flows.`),el('p',`Macro F1 ${m.macro_f1.toFixed(3)} (without timing features ${m.baseline.macro_f1.toFixed(3)}). False alarms ${pct(m.false_positive_rate)}.`),wrap,el('p','Demo scans on the dashboard still use the demo model.'))}
+function alertStatus(){api('/api/alerts').then(a=>{const l=a.last.results.map(r=>`${r.channel}: ${r.ok?'sent':'failed ('+r.error+')'}`).join(' · ');
+ $('alerts').textContent=(a.channels.length?`On: ${a.channels.join(', ')}. Sends new ${a.min}+ incidents after each scan.`:'Off. Nothing leaves this computer. See the README to set up Telegram or email.')+(l?` Last send ${a.last.when}: ${l}`:'')}).catch(()=>{})}
+$('alerttest').onclick=async()=>{try{await post('/api/alerts/test',{});alertStatus()}catch(e){fail(e)}};alertStatus();
 api('/api/metrics').then(m=>{if(m.real)realScore(m.real);const o=m.baseline,rows=[['Macro F1',o.macro_f1.toFixed(3),m.macro_f1.toFixed(3)],['False alarms on normal traffic',pct(o.false_positive_rate),pct(m.false_positive_rate)]];
  if('scheduled_false_alarm_rate' in m)rows.push(['False alarms on scheduled health checks',pct(o.scheduled_false_alarm_rate),pct(m.scheduled_false_alarm_rate)]);
  for(const [k,v] of Object.entries(m.unseen_attack_detection))rows.push(['Never trained on '+k.replaceAll('_',' ')+': share flagged',pct(o.unseen_attack_detection[k]),pct(v)]);

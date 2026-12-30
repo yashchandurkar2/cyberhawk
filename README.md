@@ -75,7 +75,25 @@ So CYBERHAWK now warns and lets you retrain:
 - **Retrain.** `python -m cyberhawk retrain newflows.csv` adds new *labelled* flows (CIC-IDS2017 or native columns) to the saved training data, keeps the later 30% of the new file out, and prints before/after scores on those flows. The new model is saved only if it is not clearly worse (`--force` overrides, `--dry-run` only reports). The old model is kept with a `.bak` ending. Use `--real` for the real-data model.
 - Models trained before v7 have no saved training data or drift profile. Run `python -m cyberhawk train` (demo model) or `python -m cyberhawk train-real data` once to get them.
 
-### Blocklist export (v7.1)
+### Alerts (v7.2, optional)
+
+Off by default. If you set environment variables, CYBERHAWK sends a short message after each scan that has new Critical incidents (severity, threat name, source IP, flow count; no file name, no raw evidence). Turning it on means that text leaves your computer, so the app is no longer fully offline. Secrets are only read from environment variables and are never stored or shown; a failed send never breaks a scan.
+
+Telegram (PowerShell, same window you start the server from):
+
+    $env:CYBERHAWK_TELEGRAM_TOKEN = "<token from @BotFather>"
+    $env:CYBERHAWK_TELEGRAM_CHAT  = "<your chat id>"
+
+Email (SMTP with STARTTLS, for Gmail use an app password):
+
+    $env:CYBERHAWK_SMTP_HOST = "smtp.gmail.com"
+    $env:CYBERHAWK_SMTP_USER = "you@gmail.com"
+    $env:CYBERHAWK_SMTP_PASSWORD = "<app password>"
+    $env:CYBERHAWK_ALERT_TO = "you@gmail.com"
+
+Optional: `CYBERHAWK_ALERT_MIN` (Critical, High, Medium, Low; default Critical). The Model page shows the status and has a "Send test alert" button.
+
+## Blocklist export (v7.1)
 
 Press **Blocklist** after a scan, or open `/api/scans/<id>/blocklist.txt?min=High&format=txt` (`min`: Critical, High, Medium, Low; `format`: `txt`, `netsh` for Windows firewall commands, `iptables`). It lists the source addresses of incidents at or above that severity, with the threat and incident numbers as comments. Loopback and special addresses are never listed, and incidents you marked "False alarm" are left out. These are model predictions: review every line, and remember that blocking an internal machine isolates it rather than stopping an outside attacker. The commands are text for you to read and run yourself, never run by the app.
 
@@ -101,7 +119,7 @@ After a scan, press **PDF report** on the dashboard (or open `/api/scans/<id>/re
 - Upload: `.csv` up to 20 MB and 100,000 rows. Comma, semicolon, tab and pipe separators are detected; a BOM is ignored.
 - Columns the app computes itself (`predicted`, `risk`, window features...) are dropped from uploads; huge numbers are capped at 1e12.
 - Large scans stay fast: the 1,000 highest-priority incidents are kept and only the top 300 get an explanation. A 100,000-row scan with 100,000 different sources takes about 6 seconds (it took roughly 15 minutes before).
-- The newest 100 scans are kept. Every bug found while hardening has a regression test (55 tests).
+- The newest 100 scans are kept. Every bug found while hardening has a regression test (59 tests).
 
 ### Limits of this evaluation
 - Test flows come from the same attack sessions as training flows, only later.

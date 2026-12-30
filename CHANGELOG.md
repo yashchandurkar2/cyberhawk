@@ -1,5 +1,8 @@
 # Changelog
 
+## 7.2.0
+- Optional Telegram and email alerts for new Critical incidents (off by default, secrets from environment only, test button on the Model page).
+
 ## v7.1
 - Blocklist export (txt, Windows netsh, iptables) from the dashboard or `/api/scans/<id>/blocklist.txt`
 - Dockerfile for a one-command run

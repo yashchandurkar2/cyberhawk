@@ -569,3 +569,88 @@ def test_blocklist_skips_special_and_false_alarm_sources():
     assert ips == ["198.51.100.7"] and "#5, #6" in out
     assert "10.0.0.9" not in out and "(internal)" in blocklist.build(scan, "Medium")
     assert "No addresses matched" in blocklist.build({"id": 2, "incidents": []})
+
+
+# ---- v7.2 alerts ----
+SECRETS = {"CYBERHAWK_TELEGRAM_TOKEN": "123:SECRET-TOKEN", "CYBERHAWK_TELEGRAM_CHAT": "42",
+           "CYBERHAWK_SMTP_HOST": "smtp.example.com", "CYBERHAWK_SMTP_USER": "me@example.com",
+           "CYBERHAWK_SMTP_PASSWORD": "hunter2-app-password", "CYBERHAWK_ALERT_TO": "boss@example.com"}
+
+
+def set_env(monkeypatch, **extra):
+    from cyberhawk import alerts
+    for k in list(SECRETS) + ["CYBERHAWK_ALERT_MIN"]:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in {**extra}.items():
+        monkeypatch.setenv(k, v)
+    alerts.last.update(when=None, results=[])
+
+
+def test_alerts_off_by_default_and_never_break_a_scan(client, monkeypatch):
+    from cyberhawk import alerts
+    set_env(monkeypatch)
+    assert alerts.channels() == [] and alerts.notify({"id": 1, "incidents": []}) == []
+    assert client.post("/api/alerts/test", headers=H).status_code == 400
+    assert client.get("/api/alerts").get_json()["channels"] == []
+    client.application.config["ALERTS_SYNC"] = True
+    assert client.post("/api/demo", headers=H).status_code == 200
+
+
+def test_alert_text_filters_by_severity_and_status_and_hides_the_file_name():
+    from cyberhawk import alerts
+    inc = lambda i, sev, st="New": {"id": i, "severity": sev, "name": "Botnet beaconing", "source": f"10.0.0.{i}",
+                                    "flows": 5, "status": st}
+    scan = {"id": 7, "name": "secret_customer_traffic.csv",
+            "incidents": [inc(1, "Critical"), inc(2, "High"), inc(3, "Critical", "False alarm"), inc(4, "Low")]}
+    subject, text = alerts.compose(scan, "Critical")
+    assert "1 Critical" in subject and "10.0.0.1" in text and "10.0.0.2" not in text and "10.0.0.3" not in text
+    assert "secret_customer" not in text
+    assert "2 " in alerts.compose(scan, "High")[0] or "1 High" in alerts.compose(scan, "High")[0]
+    assert alerts.compose({"id": 8, "incidents": [inc(1, "Low")]}, "Critical") is None
+    many = {"id": 9, "incidents": [inc(i, "Critical") for i in range(1, 30)]}
+    assert "and 21 more" in alerts.compose(many)[1]
+
+
+def test_sends_to_configured_channels_and_scrubs_secrets(client, monkeypatch):
+    from cyberhawk import alerts
+    set_env(monkeypatch, **SECRETS)
+    sent = {}
+
+    def fake_open(req, timeout=0):
+        sent["url"], sent["body"] = req.full_url, req.data.decode()
+        raise OSError("failed calling " + req.full_url)  # error text would contain the token
+    monkeypatch.setattr(alerts.urllib.request, "urlopen", fake_open)
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=0): sent["smtp"] = (host, port)
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self, context=None): sent["tls"] = True
+        def login(self, user, pw): sent["login"] = (user, pw)
+        def send_message(self, msg): sent["mail"] = (msg["To"], msg["Subject"], msg.get_content())
+    monkeypatch.setattr(alerts.smtplib, "SMTP", FakeSMTP)
+    assert alerts.channels() == ["Telegram", "Email"]
+    r = client.post("/api/alerts/test", headers=H).get_json()["results"]
+    assert [x["channel"] for x in r] == ["Telegram", "Email"]
+    assert not r[0]["ok"] and "SECRET-TOKEN" not in r[0]["error"] and "***" in r[0]["error"]
+    assert r[1]["ok"] and sent["tls"] and sent["mail"][0] == "boss@example.com" and sent["smtp"] == ("smtp.example.com", 587)
+    status = client.get("/api/alerts").get_data(as_text=True)
+    assert "SECRET-TOKEN" not in status and "hunter2" not in status
+    assert '"chat_id": "42"' in sent["body"]
+
+
+def test_scan_triggers_alert_only_for_new_critical(client, monkeypatch):
+    from cyberhawk import alerts
+    set_env(monkeypatch, CYBERHAWK_TELEGRAM_TOKEN="1:abc", CYBERHAWK_TELEGRAM_CHAT="9")
+    bodies = []
+
+    class Resp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(alerts.urllib.request, "urlopen", lambda req, timeout=0: bodies.append(req.data.decode()) or Resp())
+    client.application.config["ALERTS_SYNC"] = True
+    scan = client.post("/api/demo", headers=H).get_json()
+    assert len(bodies) == 1 and "Critical" in bodies[0] and alerts.last["results"][0]["ok"]
+    set_env(monkeypatch, CYBERHAWK_TELEGRAM_TOKEN="1:abc", CYBERHAWK_TELEGRAM_CHAT="9", CYBERHAWK_ALERT_MIN="Bogus")
+    assert alerts.settings()["min"] == "Critical"

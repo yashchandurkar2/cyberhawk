@@ -8,7 +8,7 @@ import pandas as pd
 from flask import Flask, Response, abort, jsonify, request, stream_with_context
 from werkzeug.exceptions import HTTPException
 
-from . import analyst, blocklist, data, model, report
+from . import alerts, analyst, blocklist, data, model, report
 from .pipeline import analyse
 from .store import Store
 
@@ -70,7 +70,9 @@ def create_app(model_dir=model.MODEL_DIR, db_path=None, warm=False):
 
     def save(name, df):
         result = analyse(detector, data.normalise(df))
-        return jsonify(store.get(store.add(name, result)))
+        scan = store.get(store.add(name, result))
+        (alerts.notify if app.config.get("ALERTS_SYNC") else alerts.notify_async)(scan)
+        return jsonify(scan)
 
     def scan_or_404(scan_id):
         scan = store.get(scan_id)
@@ -134,6 +136,14 @@ def create_app(model_dir=model.MODEL_DIR, db_path=None, warm=False):
         pdf = report.build_pdf(scan_or_404(scan_id))
         return Response(pdf, mimetype="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="cyberhawk_report_{scan_id}.pdf"'})
+
+    @app.get("/api/alerts")
+    def alerts_status():
+        return jsonify(alerts.status())
+
+    @app.post("/api/alerts/test")
+    def alerts_test():
+        return jsonify(results=alerts.send_test())
 
     @app.get("/api/scans/<int:scan_id>/blocklist.txt")
     def blocklist_txt(scan_id):
