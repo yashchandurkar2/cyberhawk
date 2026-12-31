@@ -75,7 +75,29 @@ So CYBERHAWK now warns and lets you retrain:
 - **Retrain.** `python -m cyberhawk retrain newflows.csv` adds new *labelled* flows (CIC-IDS2017 or native columns) to the saved training data, keeps the later 30% of the new file out, and prints before/after scores on those flows. The new model is saved only if it is not clearly worse (`--force` overrides, `--dry-run` only reports). The old model is kept with a `.bak` ending. Use `--real` for the real-data model.
 - Models trained before v7 have no saved training data or drift profile. Run `python -m cyberhawk train` (demo model) or `python -m cyberhawk train-real data` once to get them.
 
-### Alerts (v7.2, optional)
+### Cross-dataset test (v7.3)
+
+The real model is trained on CIC-IDS2017. Two scripts test it against UNSW-NB15, a different lab capture with different attack types. Put the raw UNSW-NB15 CSV files (`UNSW-NB15_1.csv` ... `_4.csv`, or a single `UNSW-NB15.csv`, with or without a header row) in `data_unsw`. The "training-set" and "testing-set" files cannot be used: they have no IP addresses or times.
+
+    python cross_dataset.py data_unsw     # CIC-IDS2017 model, tested on UNSW-NB15
+    python unsw_within.py data_unsw       # trained and tested on UNSW-NB15 itself (earlier 75% / later 25%)
+
+Results on one UNSW-NB15 file (52,215 flows sampled; 30,000 normal):
+
+| | Normal flows wrongly flagged | Attack flows flagged as anything | Port scan / DoS exact class |
+|---|---|---|---|
+| CIC-IDS2017 model on UNSW (cross-dataset) | 68.8% | 11.5% | 0.0% / 0.0% |
+| Trained on UNSW, tested on later UNSW flows | 1.3% | 96.8% | 86.6% / 6.2% |
+
+What it means: the pipeline and loader work (the second row), but a model trained on one lab's traffic does not carry over to another's. Almost everything flagged in the cross-dataset run was "unknown anomaly", which means the anomaly detector reacted to traffic that looks different from its training data, not to attacks. The drift monitor reported "high" for this run. The fix is the one already built: retrain on traffic from the environment you want to protect.
+
+Limits, stated plainly:
+- UNSW-NB15 has no TCP flag counts, so SYN/ACK/RST are estimated from the connection state. This lowers the cross-dataset score by an unknown amount.
+- The second row is optimistic: one file, a short time span, a later slice of the same capture, and small classes (worms 3 flows, backdoor 23).
+- DoS exact-class recall is low because UNSW DoS flows look like its other attack types; only "flagged as anything" is meaningful for them.
+- These are lab datasets with generated attacks, not production traffic.
+
+## Alerts (v7.2, optional)
 
 Off by default. If you set environment variables, CYBERHAWK sends a short message after each scan that has new Critical incidents (severity, threat name, source IP, flow count; no file name, no raw evidence). Turning it on means that text leaves your computer, so the app is no longer fully offline. Secrets are only read from environment variables and are never stored or shown; a failed send never breaks a scan.
 
@@ -119,7 +141,7 @@ After a scan, press **PDF report** on the dashboard (or open `/api/scans/<id>/re
 - Upload: `.csv` up to 20 MB and 100,000 rows. Comma, semicolon, tab and pipe separators are detected; a BOM is ignored.
 - Columns the app computes itself (`predicted`, `risk`, window features...) are dropped from uploads; huge numbers are capped at 1e12.
 - Large scans stay fast: the 1,000 highest-priority incidents are kept and only the top 300 get an explanation. A 100,000-row scan with 100,000 different sources takes about 6 seconds (it took roughly 15 minutes before).
-- The newest 100 scans are kept. Every bug found while hardening has a regression test (59 tests).
+- The newest 100 scans are kept. Every bug found while hardening has a regression test (63 tests).
 
 ### Limits of this evaluation
 - Test flows come from the same attack sessions as training flows, only later.

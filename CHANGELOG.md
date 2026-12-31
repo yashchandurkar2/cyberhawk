@@ -1,5 +1,8 @@
 # Changelog
 
+## 7.3.0
+- Cross-dataset test: `cross_dataset.py` loads UNSW-NB15 and scores the CIC-IDS2017 model on it; `unsw_within.py` trains and tests on UNSW itself for comparison. Results and limits are in the README.
+
 ## 7.2.0
 - Optional Telegram and email alerts for new Critical incidents (off by default, secrets from environment only, test button on the Model page).
 

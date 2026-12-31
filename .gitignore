@@ -5,3 +5,7 @@ __pycache__/
 data/*.csv
 work/
 *.db
+data_unsw/
+cross_dataset_result.json
+unsw_within_result.json
+unsw_other.py

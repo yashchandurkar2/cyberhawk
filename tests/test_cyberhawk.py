@@ -654,3 +654,84 @@ def test_scan_triggers_alert_only_for_new_critical(client, monkeypatch):
     assert len(bodies) == 1 and "Critical" in bodies[0] and alerts.last["results"][0]["ok"]
     set_env(monkeypatch, CYBERHAWK_TELEGRAM_TOKEN="1:abc", CYBERHAWK_TELEGRAM_CHAT="9", CYBERHAWK_ALERT_MIN="Bogus")
     assert alerts.settings()["min"] == "Critical"
+
+
+# ---- cross-dataset (UNSW-NB15 format) ----
+def fake_unsw(path, n=600):
+    import numpy as np
+    from cyberhawk import unsw
+    rng = np.random.default_rng(1)
+    rows = []
+    cats = ["", "", "", "Reconnaissance", "DoS", "Exploits", " Fuzzers "]
+    for i in range(n):
+        cat = cats[i % len(cats)]
+        r = dict.fromkeys(unsw.COLUMNS, "0")
+        r.update(srcip=f"59.166.0.{i % 9}", dstip="149.171.126.1", sport="1000", dsport=["80", "0x000b", "-", "443"][i % 4],
+                 proto="tcp" if i % 5 else "udp", state=["FIN", "RST", "INT", "CON"][i % 4], dur="0.5",
+                 sbytes="300", dbytes="900", spkts="4", dpkts="5", stime=str(1421927414 + i), attack_cat=cat,
+                 label="0" if cat == "" else "1")
+        rows.append([r[c] for c in unsw.COLUMNS])
+    import csv
+    with open(path, "w", newline="") as f:
+        csv.writer(f).writerows(rows)
+
+
+def test_unsw_loader_maps_columns_and_labels(tmp_path):
+    from cyberhawk import unsw
+    fake_unsw(tmp_path / "UNSW-NB15_1.csv")
+    df = unsw.load_folder(tmp_path)
+    assert set(df["category"]) == {"normal", "reconnaissance", "dos", "exploits", "fuzzers"}
+    assert set(df.loc[df.category == "normal", "label"]) == {"benign"}
+    assert set(df.loc[df.category == "reconnaissance", "label"]) == {"port_scan"}
+    assert set(df.loc[df.category == "dos", "label"]) == {"dos"}
+    assert set(df.loc[df.category == "exploits", "label"]) == {"other_attack"}
+    assert df["dst_port"].between(0, 65535).all()  # hex and "-" ports are coerced or dropped
+    assert {"src_flows_5m", "timing_variation"} <= set(df.columns)
+    try:
+        unsw.load_folder(tmp_path / "missing")
+    except ValueError as err:
+        assert "UNSW-NB15" in str(err)
+    else:
+        raise AssertionError
+
+
+def test_unsw_single_file_with_header_and_wrong_shape(tmp_path):
+    import pandas as pd
+    from cyberhawk import unsw
+    fake_unsw(tmp_path / "raw.csv")
+    raw = pd.read_csv(tmp_path / "raw.csv", header=None, names=unsw.COLUMNS, dtype=str)
+    raw.columns = [c.capitalize() if c in ("label", "sload") else c for c in raw.columns]
+    raw.to_csv(tmp_path / "UNSW-NB15.csv", index=False)  # one file, with a header row
+    (tmp_path / "raw.csv").unlink()
+    df = unsw.load_folder(tmp_path)
+    assert {"normal", "dos"} <= set(df["category"])
+    (tmp_path / "UNSW-NB15.csv").unlink()
+    pd.DataFrame({"a": [1], "b": [2]}).to_csv(tmp_path / "UNSW-NB15_testing-set.csv", index=False)
+    pd.DataFrame({"a": [1], "b": [2]}).to_csv(tmp_path / "UNSW_small.csv", index=False, header=False)
+    try:
+        unsw.load_folder(tmp_path)
+    except ValueError as err:
+        assert "49" in str(err)
+    else:
+        raise AssertionError
+
+
+def test_cross_dataset_runs_end_to_end(tmp_path, monkeypatch):
+    import cross_dataset
+    from cyberhawk import model
+    fake_unsw(tmp_path / "UNSW-NB15_1.csv")
+    synth = model.train_synthetic(tmp_path / "m", rows=3000)
+    monkeypatch.setattr(cross_dataset, "REAL_DIR", tmp_path / "m")
+    r = cross_dataset.run(tmp_path, out=str(tmp_path / "out.json"))
+    assert r["rows"] > 0 and 0 <= r["false_alarm_rate_on_normal"] <= 1
+    assert "dos" in r["per_category"] and r["per_category"]["dos"]["correct_class"] == "dos"
+    assert (tmp_path / "out.json").exists()
+
+
+def test_unsw_within_dataset_runs(tmp_path):
+    import unsw_within
+    fake_unsw(tmp_path / "UNSW-NB15_1.csv", n=1400)
+    r = unsw_within.run(tmp_path, out=str(tmp_path / "w.json"))
+    assert r["train_rows"] > 0 and r["test_rows"] > 0
+    assert 0 <= r["with_timing_features"]["false_alarm_rate_on_normal"] <= 1
+    assert "dos" in r["without_timing_features"]["per_category"]
