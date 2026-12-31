@@ -1,5 +1,9 @@
 # Changelog
 
+## 7.4.0
+- `calibrate` command and `Detector.calibrate`: re-learn normal traffic on your own network (alert rate checked on later normal flows, backup, refuses if worse).
+- `calibrate_experiment.py`: tests calibration on UNSW-NB15.
+
 ## 7.3.0
 - Cross-dataset test: `cross_dataset.py` loads UNSW-NB15 and scores the CIC-IDS2017 model on it; `unsw_within.py` trains and tests on UNSW itself for comparison. Results and limits are in the README.
 

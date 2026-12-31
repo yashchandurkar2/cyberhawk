@@ -1,4 +1,5 @@
 """Hybrid detector: supervised classifier + benign-only anomaly detector."""
+import copy
 import json
 import tempfile
 from pathlib import Path
@@ -87,6 +88,25 @@ class Detector:
         self.baseline = benign[self.inputs].median().to_dict()
         self.profile = drift.build(x)  # what the training traffic looked like, for the drift check
         return self
+
+    def calibrate(self, normal_df, quantile=0.99, seed=42, min_flows=500):
+        """A copy of this detector whose idea of 'normal' comes from this network's normal traffic.
+
+        Only the anomaly detector, its alert threshold, the 'normal' values used in explanations and the drift
+        profile change. The classifier is left alone. The flows given must be normal traffic only.
+        """
+        x = features(self.prepare(normal_df), self.windows)
+        if len(x) < min_flows:
+            raise ValueError(f"Need at least {min_flows} normal flows to calibrate (got {len(x)})")
+        if not 0.5 <= quantile < 1:
+            raise ValueError("quantile must be between 0.5 and 1")
+        fresh = copy.deepcopy(self)
+        fresh.iso = IsolationForest(n_estimators=200, random_state=seed).fit(np.log1p(x))
+        fresh.threshold = float(np.quantile(-fresh.iso.score_samples(np.log1p(x)), quantile))
+        fresh.baseline = x[self.inputs].median().to_dict()
+        fresh.profile = drift.build(x)
+        fresh.calibrated_on = int(len(x))
+        return fresh
 
     def drift(self, df):
         """How different is this traffic from the training data? None for models trained before v7."""

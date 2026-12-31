@@ -444,9 +444,12 @@ def test_summary_is_a_rewrite_of_the_checked_draft(client, monkeypatch):
     final = read_stream(client.post(f"/api/scans/{scan['id']}/summary/stream", headers=H))[-1]["final"]
     assert "DRAFT: " + draft in seen["prompt"] and final["engine"].startswith("Ollama")
 
-    monkeypatch.setattr(analyst, "_stream_call", lambda p, b, timeout=0: iter(["In short: " + draft + " About 57 more."]))
+    import re
+    used = set(re.findall(r"\d+", draft)) | set(re.findall(r"\d+", str(scan["summary"])))
+    wrong = next(str(n) for n in range(5000, 6000) if str(n) not in used)  # a number that is not in the evidence
+    monkeypatch.setattr(analyst, "_stream_call", lambda p, b, timeout=0: iter(["In short: " + draft + f" About {wrong} more."]))
     final = read_stream(client.post(f"/api/scans/{scan['id']}/summary/stream", headers=H))[-1]["final"]
-    assert final["engine"].startswith("offline") and "57" in final["engine"]
+    assert final["engine"].startswith("offline") and wrong in final["engine"]
 
 
 # ---- v7 drift monitor and retraining ----
@@ -735,3 +738,76 @@ def test_unsw_within_dataset_runs(tmp_path):
     assert r["train_rows"] > 0 and r["test_rows"] > 0
     assert 0 <= r["with_timing_features"]["false_alarm_rate_on_normal"] <= 1
     assert "dos" in r["without_timing_features"]["per_category"]
+
+
+# ---- calibrate ----
+def test_detector_calibrate_changes_normal_only(tmp_path):
+    import numpy as np
+    from cyberhawk import data, model
+    df = data.generate(3000, seed=3)
+    det = model.Detector().fit(df)
+    normal = det.prepare(df[df.label == "benign"]).copy()
+    shifted = normal.assign(fwd_bytes=normal["fwd_bytes"] * 40, bwd_bytes=normal["bwd_bytes"] * 40)
+    before = (det.predict(shifted).label != "benign").mean()
+    fresh = det.calibrate(shifted, 0.99)
+    after = (fresh.predict(shifted).label != "benign").mean()
+    assert after < before and fresh.calibrated_on == len(shifted)
+    assert np.array_equal(fresh.clf.classes_, det.clf.classes_) and fresh.clf is not det.clf  # copy; classifier same
+    assert not hasattr(det, "calibrated_on")  # the original is untouched
+    for bad in (dict(normal_df=shifted.head(10)), dict(normal_df=shifted, quantile=1.5)):
+        try:
+            det.calibrate(**bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(bad)
+
+
+def test_calibrate_command_saves_backs_up_and_refuses_worse(tmp_path):
+    from cyberhawk import calibrate, data, model
+    train = data.generate(3000, seed=4)
+    model.Detector().fit(train).save(tmp_path)
+    (tmp_path / "metrics.json").write_text("{}")
+    normal = train[train.label == "benign"].copy()
+    normal["fwd_bytes"] = normal["fwd_bytes"] * 30
+    normal.to_csv(tmp_path / "mine.csv", index=False)
+    dry = calibrate.calibrate(tmp_path / "mine.csv", tmp_path, dry_run=True)
+    assert not dry["saved"] and not list(tmp_path.glob("*.bak-*"))
+    done = calibrate.calibrate(tmp_path / "mine.csv", tmp_path)
+    assert done["saved"] and done["alert_rate_after"] <= done["alert_rate_before"]
+    assert list(tmp_path.glob(model.MODEL_FILE + ".bak-*"))
+    assert model.Detector.load(tmp_path).calibrated_on == done["flows_used"]
+    assert "calibrations" in (tmp_path / "metrics.json").read_text()
+    small = normal.head(100)
+    small.to_csv(tmp_path / "tiny.csv", index=False)
+    try:
+        calibrate.calibrate(tmp_path / "tiny.csv", tmp_path)
+    except ValueError as err:
+        assert "500" in str(err)
+    else:
+        raise AssertionError
+
+
+def test_calibrate_experiment_runs(tmp_path):
+    import calibrate_experiment
+    from cyberhawk import data, model
+    fake_unsw(tmp_path / "UNSW-NB15_1.csv", n=9000)
+    det = model.Detector().fit(data.generate(3000, seed=5))
+    r = calibrate_experiment.run(tmp_path, out=str(tmp_path / "o.json"), detector=det)
+    assert {"original_model", "calibrated_99", "calibrated_95"} <= set(r)
+    assert 0 <= r["anomaly_auc"]["calibrated"] <= 1 and set(r["alert_line_sweep"]) == {"0.9", "0.95", "0.97", "0.99", "0.999"}
+    assert (tmp_path / "o.json").exists()
+
+
+def test_calibrate_warns_when_the_normal_file_contains_attacks(tmp_path):
+    from cyberhawk import calibrate, data, model
+    train = data.generate(4000, seed=6)
+    model.Detector().fit(train).save(tmp_path)
+    (tmp_path / "metrics.json").write_text("{}")
+    clean = train[train.label == "benign"].drop(columns="label")
+    clean.to_csv(tmp_path / "clean.csv", index=False)
+    assert calibrate.calibrate(tmp_path / "clean.csv", tmp_path, dry_run=True)["warning"] == ""
+    mixed = train.drop(columns="label")  # attacks mixed in, no labels to filter them out
+    mixed.to_csv(tmp_path / "mixed.csv", index=False)
+    r = calibrate.calibrate(tmp_path / "mixed.csv", tmp_path, dry_run=True)
+    assert r["suspect"]["share"] > 0.05 and "look like attacks" in r["warning"] and r["suspect"]["classes"]

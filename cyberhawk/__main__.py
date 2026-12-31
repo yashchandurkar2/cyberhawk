@@ -24,6 +24,12 @@ def main():
     rt.add_argument("--real", action="store_true", help="retrain the real-data model instead of the demo model")
     rt.add_argument("--dry-run", action="store_true", help="show the before/after scores without saving")
     rt.add_argument("--force", action="store_true", help="save even if the new model scores worse")
+    cb = sub.add_parser("calibrate", help="re-learn what normal looks like from normal traffic on your network")
+    cb.add_argument("file", help="CSV of NORMAL traffic only (labelled files are filtered to benign rows)")
+    cb.add_argument("--real", action="store_true", help="calibrate the real-data model instead of the demo model")
+    cb.add_argument("--quantile", type=float, default=0.99, help="share of normal flows allowed below the alert line")
+    cb.add_argument("--dry-run", action="store_true", help="show the before/after alert rate without saving")
+    cb.add_argument("--force", action="store_true", help="save even if the alert rate got worse")
     c = sub.add_parser("scan")
     c.add_argument("file")
     a = p.parse_args()
@@ -65,6 +71,21 @@ def main():
         print(r["note"])
         print("Saved (the old model is kept with a .bak ending)." if r["saved"] else
               "NOT saved: the new model scored worse. Use --force to save anyway." if r["worse"] and not a.dry_run else
+              "Dry run: nothing saved.")
+    elif a.cmd == "calibrate":
+        from .calibrate import calibrate
+        from .realdata import REAL_DIR
+        try:
+            r = calibrate(a.file, REAL_DIR if a.real else model.MODEL_DIR, a.quantile, a.dry_run, a.force)
+        except (ValueError, OSError) as err:
+            raise SystemExit(f"Cannot calibrate: {err}")
+        print(f"\nCalibrated on {r['flows_used']:,} normal flows; judged on {r['held_out']:,} later normal flows.")
+        print(f"Normal flows wrongly flagged: {r['alert_rate_before']:.1%} before, {r['alert_rate_after']:.1%} after")
+        if r["warning"]:
+            print("\nWARNING: " + r["warning"])
+        print(r["note"])
+        print("Saved (the old model is kept with a .bak ending)." if r["saved"] else
+              "NOT saved: the alert rate got worse. Use --force to save anyway." if r["worse"] and not a.dry_run else
               "Dry run: nothing saved.")
     elif a.cmd == "scan":
         result = analyse(model.Detector.load(), data.normalise(pd.read_csv(a.file)))

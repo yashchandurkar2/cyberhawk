@@ -97,6 +97,44 @@ Limits, stated plainly:
 - DoS exact-class recall is low because UNSW DoS flows look like its other attack types; only "flagged as anything" is meaningful for them.
 - These are lab datasets with generated attacks, not production traffic.
 
+## Calibration (v7.4)
+
+A model trained on one network over-reacts to another (see the cross-dataset test). Calibration re-learns what "normal" looks like from normal traffic on your own network. No attack labels are needed.
+
+    python -m cyberhawk calibrate my_normal_flows.csv --real --dry-run
+    python -m cyberhawk calibrate my_normal_flows.csv --real
+
+- The file must hold normal traffic only. If it has a label column, only the benign rows are used.
+- Only the anomaly detector, its alert line, the "normal" values used in explanations and the drift profile change. The classifier does not.
+- The later 30% of the flows are set aside to check the result. It refuses to save if the alert rate got worse (override with `--force`), and keeps the old model with a `.bak` ending.
+- `retrain` starts from the saved training data, so it replaces a calibration.
+- The file you give it decides what counts as normal. If it contains an attack, the model learns to ignore it. Before saving, calibrate counts how many of the "normal" flows the current classifier already calls an attack and prints a warning above 5%. That is a hint, not proof: use traffic from a period you have reviewed or know to be clean.
+- Calibration cannot teach the model new attacks. It only reduces false alarms caused by traffic that looks unfamiliar.
+
+`python calibrate_experiment.py data_unsw` tests it on UNSW-NB15: the earlier half of UNSW's normal flows (15,000) calibrates the CIC-IDS2017 model, and the later half of everything (26,106 flows) is the test.
+
+| | Normal flows wrongly flagged | Attack flows flagged as anything |
+|---|---|---|
+| Original CIC-IDS2017 model | 71.4% | 9.8% |
+| Calibrated, alert line at 99% | 1.2% | 1.8% |
+| Calibrated, alert line at 95% | 3.8% | 58.5% |
+
+Alert line sweep on the same test (the line is the share of calibration-set normal flows allowed below it):
+
+| Alert line | Normal flows wrongly flagged | Attack flows flagged |
+|---|---|---|
+| 90% | 9.8% | 97.9% |
+| 95% | 3.8% | 58.5% |
+| 97% | 3.0% | 15.6% |
+| 99% | 1.2% | 1.8% |
+| 99.9% | 0.1% | 0.0% |
+
+Threshold-free view: how well the anomaly score alone separates attacks from normal flows (0.5 = chance, 1.0 = perfect). The original CIC-IDS2017 model scored 0.273, worse than chance: on UNSW its anomaly score rated attacks as more normal than normal traffic. After calibration it scores 0.956.
+
+What it means: calibration does what it is for. False alarms fall from 71.4% to a few percent. Attack detection depends on where the alert line is set. At the 99% line almost no attacks are flagged (1.8%, about the same as the false alarm rate); at the 95% line 58.5% are flagged for 3.8% false alarms. The score separates attacks well (0.956), but the useful alert line sits where false alarms are several percent: the 90% line catches 97.9% of attacks at 9.8% false alarms. In a real network where attacks are rare, that many false alarms would bury the real alerts (with 1% attacks, roughly 9 in 10 alerts would be false), so this is a trade-off to choose on your own network, not a solved problem. The lines were not tuned in advance, so treat the best rows as optimistic. The classifier is unchanged, so port scans and DoS are still not named correctly (0% exact-class recall): flagged flows are labelled "unknown anomaly". Retraining on labelled UNSW flows (see above) is what gives named attacks.
+
+Limits: one UNSW file; TCP flags estimated; calibration and test flows come from the same capture, which is the intended use (calibrating on your own network) but flatters the result; lab data.
+
 ## Alerts (v7.2, optional)
 
 Off by default. If you set environment variables, CYBERHAWK sends a short message after each scan that has new Critical incidents (severity, threat name, source IP, flow count; no file name, no raw evidence). Turning it on means that text leaves your computer, so the app is no longer fully offline. Secrets are only read from environment variables and are never stored or shown; a failed send never breaks a scan.
@@ -141,7 +179,7 @@ After a scan, press **PDF report** on the dashboard (or open `/api/scans/<id>/re
 - Upload: `.csv` up to 20 MB and 100,000 rows. Comma, semicolon, tab and pipe separators are detected; a BOM is ignored.
 - Columns the app computes itself (`predicted`, `risk`, window features...) are dropped from uploads; huge numbers are capped at 1e12.
 - Large scans stay fast: the 1,000 highest-priority incidents are kept and only the top 300 get an explanation. A 100,000-row scan with 100,000 different sources takes about 6 seconds (it took roughly 15 minutes before).
-- The newest 100 scans are kept. Every bug found while hardening has a regression test (63 tests).
+- The newest 100 scans are kept. Every bug found while hardening has a regression test (67 tests).
 
 ### Limits of this evaluation
 - Test flows come from the same attack sessions as training flows, only later.
