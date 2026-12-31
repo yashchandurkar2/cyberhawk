@@ -24,6 +24,7 @@ def read_normal(path):
     wanted = set(data.CIC_MAP) | set(RAW) | {"label", "src_ip", "dst_ip", "timestamp"}
     df = pd.read_csv(path, usecols=lambda c: str(c).strip() in wanted, encoding="cp1252",
                      encoding_errors="replace", low_memory=False, nrows=READ_ROWS)
+    df["csv_row"] = df.index + 2  # line number in the file (line 1 is the header), so flagged flows can be found
     df = data.normalise(df)
     if "label" in df.columns and df["label"].notna().any():
         df = df[df["label"].astype(str).str.lower().isin(["benign", "normal"])]
@@ -31,12 +32,23 @@ def read_normal(path):
     return add_windows(df)
 
 
+REVIEW_COLUMNS = ["csv_row", "timestamp", "src_ip", "dst_ip", "dst_port", "duration_s", "fwd_packets",
+                  "fwd_bytes", "bwd_bytes"]
+REVIEW_ROWS = 5000
+
+
 def suspects(detector, df):
-    """How many of the supposedly normal flows does the current classifier already call an attack class?"""
-    label = detector.predict(df).label
-    attack = label[~label.isin(["benign", "unknown_anomaly"])]
+    """The supposedly normal flows that the current classifier already calls an attack class."""
+    pred = detector.predict(df)
+    label = pred["label"].reset_index(drop=True)
+    mask = (~label.isin(["benign", "unknown_anomaly"])).to_numpy()
+    attack = label[mask]
+    review = df.loc[mask, [c for c in REVIEW_COLUMNS if c in df.columns]].copy()
+    review["predicted"] = attack.to_numpy()
+    review["confidence"] = pred["confidence"].to_numpy()[mask].round(3)
+    review = review.sort_values("confidence", ascending=False).head(REVIEW_ROWS)
     return {"share": round(float(len(attack) / max(len(df), 1)), 4), "flows": int(len(attack)),
-            "classes": {k: int(v) for k, v in attack.value_counts().head(3).items()}}
+            "classes": {k: int(v) for k, v in attack.value_counts().head(3).items()}}, review
 
 
 def alert_rate(detector, df):
@@ -56,13 +68,20 @@ def calibrate(csv_path, folder=model.MODEL_DIR, quantile=0.99, dry_run=False, fo
     fit, held = df.iloc[:cut], df.iloc[cut:]  # later flows are kept out to judge the result honestly
     if len(fit) < MIN_FLOWS or held.empty:
         raise ValueError("Not enough normal flows to set some aside for checking.")
-    suspect = suspects(old, fit)
+    suspect, review = suspects(old, fit)
+    review_file = None
+    if len(review):  # a file to read before deciding: which flows look like attacks, and where they are
+        review_file = Path(csv_path).with_name(Path(csv_path).stem + "_review.csv")
+        try:
+            review.to_csv(review_file, index=False)
+        except OSError:
+            review_file = None
     fresh = old.calibrate(fit, quantile)
     before, after = alert_rate(old, held), alert_rate(fresh, held)
     worse = after > before + 0.02
     saved = not dry_run and (force or not worse)
     report = {"file": Path(csv_path).name, "flows_used": int(len(fit)), "held_out": int(len(held)),
-              "quantile": quantile, "suspect": suspect,
+              "quantile": quantile, "suspect": suspect, "review_file": str(review_file) if review_file else None,
               "warning": (f"{suspect['share']:.1%} of the 'normal' flows look like attacks to the current model "
                           f"({', '.join(f'{k}: {v}' for k, v in suspect['classes'].items())}). If the file contains "
                           "an attack, calibrating would teach the model to ignore it. Check the file first."

@@ -108,7 +108,7 @@ A model trained on one network over-reacts to another (see the cross-dataset tes
 - Only the anomaly detector, its alert line, the "normal" values used in explanations and the drift profile change. The classifier does not.
 - The later 30% of the flows are set aside to check the result. It refuses to save if the alert rate got worse (override with `--force`), and keeps the old model with a `.bak` ending.
 - `retrain` starts from the saved training data, so it replaces a calibration.
-- The file you give it decides what counts as normal. If it contains an attack, the model learns to ignore it. Before saving, calibrate counts how many of the "normal" flows the current classifier already calls an attack and prints a warning above 5%. That is a hint, not proof: use traffic from a period you have reviewed or know to be clean.
+- The file you give it decides what counts as normal. If it contains an attack, the model learns to ignore it. Before saving, calibrate counts how many of the "normal" flows the current classifier already calls an attack and prints a warning above 5%. It also writes those flows (up to 5,000, most confident first, with their line numbers in your file) to `<yourfile>_review.csv`, so you can look at them before deciding. That is a hint, not proof: use traffic from a period you have reviewed or know to be clean.
 - Calibration cannot teach the model new attacks. It only reduces false alarms caused by traffic that looks unfamiliar.
 
 `python calibrate_experiment.py data_unsw` tests it on UNSW-NB15: the earlier half of UNSW's normal flows (15,000) calibrates the CIC-IDS2017 model, and the later half of everything (26,106 flows) is the test.

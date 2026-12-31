@@ -811,3 +811,10 @@ def test_calibrate_warns_when_the_normal_file_contains_attacks(tmp_path):
     mixed.to_csv(tmp_path / "mixed.csv", index=False)
     r = calibrate.calibrate(tmp_path / "mixed.csv", tmp_path, dry_run=True)
     assert r["suspect"]["share"] > 0.05 and "look like attacks" in r["warning"] and r["suspect"]["classes"]
+    import pandas as pd
+    review = pd.read_csv(tmp_path / "mixed_review.csv")
+    assert r["review_file"].endswith("mixed_review.csv") and len(review) == min(r["suspect"]["flows"], 5000)
+    assert {"csv_row", "predicted", "confidence", "src_ip"} <= set(review.columns)
+    assert review["csv_row"].min() >= 2 and review["confidence"].is_monotonic_decreasing
+    clean_report = calibrate.calibrate(tmp_path / "clean.csv", tmp_path, dry_run=True)
+    assert clean_report["warning"] == "" and clean_report["suspect"]["share"] <= 0.05  # a few flows may still be listed

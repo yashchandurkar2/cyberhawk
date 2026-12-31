@@ -83,6 +83,8 @@ def main():
         print(f"Normal flows wrongly flagged: {r['alert_rate_before']:.1%} before, {r['alert_rate_after']:.1%} after")
         if r["warning"]:
             print("\nWARNING: " + r["warning"])
+        if r["review_file"]:
+            print(f"Flows to review ({min(r['suspect']['flows'], 5000):,} most confident, with their line numbers in your file): {r['review_file']}")
         print(r["note"])
         print("Saved (the old model is kept with a .bak ending)." if r["saved"] else
               "NOT saved: the alert rate got worse. Use --force to save anyway." if r["worse"] and not a.dry_run else

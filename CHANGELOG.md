@@ -1,5 +1,8 @@
 # Changelog
 
+## 7.4.1
+- `calibrate` writes the flows that look like attacks to `<file>_review.csv` (line numbers, addresses, predicted class, confidence) so they can be reviewed before the model is saved.
+
 ## 7.4.0
 - `calibrate` command and `Detector.calibrate`: re-learn normal traffic on your own network (alert rate checked on later normal flows, backup, refuses if worse).
 - `calibrate_experiment.py`: tests calibration on UNSW-NB15.
