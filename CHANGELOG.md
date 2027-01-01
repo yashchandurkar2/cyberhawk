@@ -1,5 +1,8 @@
 # Changelog
 
+## 7.4.2
+- `compare_models.py`: Random Forest against gradient boosting on CIC-IDS2017, three seeds, no model saved.
+
 ## 7.4.1
 - `calibrate` writes the flows that look like attacks to `<file>_review.csv` (line numbers, addresses, predicted class, confidence) so they can be reviewed before the model is saved.
 

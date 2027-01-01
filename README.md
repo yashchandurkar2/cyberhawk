@@ -135,6 +135,24 @@ What it means: calibration does what it is for. False alarms fall from 71.4% to 
 
 Limits: one UNSW file; TCP flags estimated; calibration and test flows come from the same capture, which is the intended use (calibrating on your own network) but flatters the result; lab data.
 
+## Model comparison (v7.4.2)
+
+`python compare_models.py data` compares the Random Forest with gradient boosting (scikit-learn's `HistGradientBoostingClassifier`) on the CIC-IDS2017 files: same features, same earlier-75% / later-25% split, three seeds each, so the spread shows how much of a difference is luck. It compares the classifiers only (the full detector adds the anomaly detector) and changes or saves no model. Results are written to `compare_models_result.json`.
+
+Result on the CIC-IDS2017 files (136,760 training flows, 45,584 later test flows; three seeds, which gave identical scores because neither model has random steps that matter here):
+
+| | Random Forest | Gradient boosting |
+|---|---|---|
+| Macro F1 | 0.801 | 0.827 |
+| False alarms on normal traffic | 0.2% | 0.0% |
+| Port scan / DoS / brute force recall | 99.6% / 99.7% / 91.6% | 98.5% / 99.9% / 91.6% |
+| Botnet recall | 0.0% | 1.4% |
+| Data exfiltration recall | 77.8% | 100% |
+| Training time | 8 s | 26 s |
+
+Gradient boosting is not a clear win, so the Random Forest stays. The macro F1 gap comes almost entirely from data exfiltration, which has only 9 test flows: 7 correct against 9 is a difference of two flows. Botnet recall stays near zero for both, which fits the earlier finding that the botnet miss is drift between earlier and later traffic, not the choice of model. The seed spread does not measure test-set luck, so small classes deserve little weight. The one difference on a large class is false alarms (about 0.2% against near zero on 30,000 normal flows), and it does not justify re-checking the explanations, drift profile, retraining and calibration for a different model.
+
+
 ## Alerts (v7.2, optional)
 
 Off by default. If you set environment variables, CYBERHAWK sends a short message after each scan that has new Critical incidents (severity, threat name, source IP, flow count; no file name, no raw evidence). Turning it on means that text leaves your computer, so the app is no longer fully offline. Secrets are only read from environment variables and are never stored or shown; a failed send never breaks a scan.
@@ -179,7 +197,7 @@ After a scan, press **PDF report** on the dashboard (or open `/api/scans/<id>/re
 - Upload: `.csv` up to 20 MB and 100,000 rows. Comma, semicolon, tab and pipe separators are detected; a BOM is ignored.
 - Columns the app computes itself (`predicted`, `risk`, window features...) are dropped from uploads; huge numbers are capped at 1e12.
 - Large scans stay fast: the 1,000 highest-priority incidents are kept and only the top 300 get an explanation. A 100,000-row scan with 100,000 different sources takes about 6 seconds (it took roughly 15 minutes before).
-- The newest 100 scans are kept. Every bug found while hardening has a regression test (67 tests).
+- The newest 100 scans are kept. Every bug found while hardening has a regression test (68 tests).
 
 ### Limits of this evaluation
 - Test flows come from the same attack sessions as training flows, only later.

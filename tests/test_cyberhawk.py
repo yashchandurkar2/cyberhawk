@@ -818,3 +818,14 @@ def test_calibrate_warns_when_the_normal_file_contains_attacks(tmp_path):
     assert review["csv_row"].min() >= 2 and review["confidence"].is_monotonic_decreasing
     clean_report = calibrate.calibrate(tmp_path / "clean.csv", tmp_path, dry_run=True)
     assert clean_report["warning"] == "" and clean_report["suspect"]["share"] <= 0.05  # a few flows may still be listed
+
+
+def test_compare_models_runs_and_reports_spread(tmp_path):
+    import compare_models
+    from cyberhawk import data, model
+    df = model.Detector().prepare(data.generate(3000, seed=8))
+    train, test = model.split_by_time(df)
+    r = compare_models.run(train, test, out=str(tmp_path / "c.json"), seeds=(1, 2))
+    for name in ("Random Forest", "Gradient boosting"):
+        assert 0 <= r[name]["macro_f1"]["mean"] <= 1 and r[name]["macro_f1"]["sd"] >= 0 and r[name]["recall"]
+    assert (tmp_path / "c.json").exists() and not list(tmp_path.glob("*.joblib"))
