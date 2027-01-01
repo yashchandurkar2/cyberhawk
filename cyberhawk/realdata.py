@@ -1,5 +1,4 @@
 """Train and test on the CIC-IDS2017 'GeneratedLabelledFlows' CSV files."""
-import json
 from pathlib import Path
 
 import pandas as pd

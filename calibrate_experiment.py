@@ -73,7 +73,7 @@ if __name__ == "__main__":
             if "recall_exact_class" in e:
                 line += f"  exact-class recall {e['recall_exact_class']:.1%}"
             print(line)
-    print(f"\nHow well the anomaly score alone separates attacks from normal (0.5 = no better than chance, 1.0 = perfect):")
+    print("\nHow well the anomaly score alone separates attacks from normal (0.5 = no better than chance, 1.0 = perfect):")
     print(f"  original model {r['anomaly_auc']['original_model']}   calibrated {r['anomaly_auc']['calibrated']}")
     print("\nAlert line (share of normal flows allowed below it) -> false alarms / attacks flagged")
     for q, s in r["alert_line_sweep"].items():

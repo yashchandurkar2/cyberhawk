@@ -13,7 +13,7 @@ import pandas as pd
 
 from . import data, model
 from .data import RAW
-from .windows import WINDOW, add_windows
+from .windows import add_windows
 
 MIN_FLOWS = 500
 SUSPECT_WARN = 0.05  # warn when more than 5% of the "normal" file looks like an attack to the current model

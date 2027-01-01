@@ -316,7 +316,6 @@ def test_store_migrates_old_db_and_prunes(tmp_path, monkeypatch):
 
 
 def test_damaged_model_is_replaced_not_fatal(tmp_path, capsys):
-    import shutil
     from cyberhawk import model as m
     d = tmp_path / "m"
     m.train_synthetic(d, rows=3000)
@@ -653,7 +652,7 @@ def test_scan_triggers_alert_only_for_new_critical(client, monkeypatch):
         def __exit__(self, *a): return False
     monkeypatch.setattr(alerts.urllib.request, "urlopen", lambda req, timeout=0: bodies.append(req.data.decode()) or Resp())
     client.application.config["ALERTS_SYNC"] = True
-    scan = client.post("/api/demo", headers=H).get_json()
+    client.post("/api/demo", headers=H)
     assert len(bodies) == 1 and "Critical" in bodies[0] and alerts.last["results"][0]["ok"]
     set_env(monkeypatch, CYBERHAWK_TELEGRAM_TOKEN="1:abc", CYBERHAWK_TELEGRAM_CHAT="9", CYBERHAWK_ALERT_MIN="Bogus")
     assert alerts.settings()["min"] == "Critical"
@@ -661,9 +660,8 @@ def test_scan_triggers_alert_only_for_new_critical(client, monkeypatch):
 
 # ---- cross-dataset (UNSW-NB15 format) ----
 def fake_unsw(path, n=600):
-    import numpy as np
     from cyberhawk import unsw
-    rng = np.random.default_rng(1)
+
     rows = []
     cats = ["", "", "", "Reconnaissance", "DoS", "Exploits", " Fuzzers "]
     for i in range(n):
@@ -723,7 +721,7 @@ def test_cross_dataset_runs_end_to_end(tmp_path, monkeypatch):
     import cross_dataset
     from cyberhawk import model
     fake_unsw(tmp_path / "UNSW-NB15_1.csv")
-    synth = model.train_synthetic(tmp_path / "m", rows=3000)
+    model.train_synthetic(tmp_path / "m", rows=3000)
     monkeypatch.setattr(cross_dataset, "REAL_DIR", tmp_path / "m")
     r = cross_dataset.run(tmp_path, out=str(tmp_path / "out.json"))
     assert r["rows"] > 0 and 0 <= r["false_alarm_rate_on_normal"] <= 1
